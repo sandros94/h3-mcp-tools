@@ -49,8 +49,8 @@ npx nypm install h3-mcp-tools
 The easiest way to get started is to use the `H3MCP` class, which extends H3.
 
 ```ts
-import { H3MCP } from "h3-mcp-tools"; // or from CDN via "https://esm.sh/h3-mcp-tools"
 import { serve } from "h3";
+import { H3MCP } from "h3-mcp-tools"; // or from CDN via "https://esm.sh/h3-mcp-tools"
 import * as v from "valibot";
 
 const app = new H3MCP({
@@ -179,8 +179,8 @@ While standard SSE (Server-Sent Events) are deprecated in the MCP specification,
 You can create a streamable response like this:
 
 ```ts
-import { H3MCP, createMcpStream } from "h3-mcp-tools";
 import { serve } from "h3";
+import { H3MCP, createMcpStream } from "h3-mcp-tools";
 import * as v from "valibot";
 
 const app = new H3MCP({
@@ -207,9 +207,7 @@ app.tool(
       async start(controller) {
         for (let i = 0; i < max; i++) {
           if (count < max) {
-            controller.enqueue(
-              new TextEncoder().encode(`Time: ${new Date().toISOString()}\n`),
-            );
+            controller.enqueue(new TextEncoder().encode(`Time: ${new Date().toISOString()}\n`));
             count++;
           }
           await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -238,8 +236,8 @@ If you include `finalResponse` in the `createMcpStream` options, it will be sent
 You can define static resources using the `resource` method, which accepts a `Resource` object. You can also define dynamic resources with custom handlers.
 
 ```ts
-import { H3MCP } from "h3-mcp-tools";
 import { serve } from "h3";
+import { H3MCP } from "h3-mcp-tools";
 
 const app = new H3MCP({
   description: "A sample MCP server built with H3",
@@ -317,8 +315,8 @@ app.toolsCall(async (params) => {
 For more advanced use cases, you can use `defineMcpHandler` to create a standalone handler that can be used as a sub-app.
 
 ```ts
-import { defineMcpHandler } from "h3-mcp-tools";
 import { serve, H3 } from "h3";
+import { defineMcpHandler } from "h3-mcp-tools";
 import * as v from "valibot";
 
 const mcpHandler = defineMcpHandler({

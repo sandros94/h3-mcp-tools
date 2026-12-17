@@ -1,4 +1,13 @@
 packages:
   - ./
-  - playground
-  - test
+  - playgrounds/*
+
+allowBuilds:
+  esbuild: false
+  simple-git-hooks: true
+
+ignoreWorkspaceRootCheck: true
+
+minimumReleaseAgeExclude:
+  - h3@2.1.1
+  - srvx@1.0.10

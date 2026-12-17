@@ -1,22 +1,33 @@
 {
   "compilerOptions": {
-    "target": "ESNext",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "resolveJsonModule": true,
-    "esModuleInterop": false,
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
-    "skipLibCheck": true,
+    "allowJs": true,
+    "resolveJsonModule": true,
     "strict": true,
-    "verbatimModuleSyntax": true,
     "isolatedModules": true,
-    "composite": true,
-    "allowImportingTsExtensions": true,
-    "isolatedDeclarations": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
     "forceConsistentCasingInFileNames": true,
+    "allowImportingTsExtensions": true,
     "noImplicitOverride": true,
     "noEmit": true,
-    "erasableSyntaxOnly": true
+    "skipLibCheck": true,
+    "types": ["node"]
   },
-  "include": ["src", "test", "types.d.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/nuxt/runtime/app",
+    "test/nitro/fixtures/app",
+    "test/nitro/.tmp",
+    "test/nuxt/fixtures/app",
+    "test/nuxt/fixtures/defaults",
+    "test/nuxt/.tmp"
+  ]
 }

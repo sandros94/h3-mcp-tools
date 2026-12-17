@@ -1,0 +1,58 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+
+  "plugins": ["unicorn", "typescript", "oxc", "import", "vitest", "vue"],
+  "options": { "typeAware": true, "typeCheck": true },
+
+  "ignorePatterns": [
+    "**/CHANGELOG.md",
+    "**/pnpm*.yaml",
+    "**/dist/**",
+    "**/*.gen.ts",
+    "**/.output/**",
+    "**/.data/**",
+    "**/.nuxt/**",
+    "**/.nitro/**",
+    "**/.cache/**",
+    "**/node_modules/**",
+    "**/coverage/**",
+    "**/playwright-report/**",
+    "**/test-results/**",
+    "**/.pgdata/**",
+    "**/drizzle/**"
+  ],
+
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "varsIgnorePattern": "^$",
+        "argsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_$",
+        "ignoreRestSiblings": true
+      }
+    ],
+    "no-use-before-define": ["error", { "functions": false, "classes": true, "variables": true }],
+    "import/no-cycle": "error",
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }],
+    "vitest/require-top-level-describe": "error",
+    "oxc/only-used-in-recursion": "off",
+    "typescript/unbound-method": "off",
+    "vitest/expect-expect": "error"
+  },
+
+  "overrides": [
+    {
+      "files": ["**/components/**/*.vue"],
+      "rules": { "unicorn/filename-case": ["error", { "case": "pascalCase" }] }
+    },
+    {
+      "files": ["**/composables/*.ts"],
+      "rules": { "unicorn/filename-case": ["error", { "case": "camelCase" }] }
+    },
+    {
+      "files": ["**/test/**"],
+      "rules": { "unicorn/no-thenable": "off" }
+    }
+  ]
+}

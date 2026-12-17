@@ -4,9 +4,10 @@ export default defineBuildConfig({
   entries: [
     {
       type: "bundle",
-      input: ["src/types/index.ts", "src/index.ts"],
+      input: ["./src/core/index.ts"],
       rolldown: {
-        external: ["effect"],
+        platform: "neutral",
+        external: [/^h3-mcp-tools(\/|$)/, /^node:/],
       },
     },
   ],
