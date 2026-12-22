@@ -1,26 +1,56 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { H3Event } from "h3";
 
-import type { MCPSchema } from "./schema.ts";
+import type { MCPProtocolResult } from "./extensions.ts";
+import type { ExplicitToolResult, MCPExtensionResult, MCPToolWork } from "./result.ts";
+import type { InputRequired, MCPRound } from "./round.ts";
+import type { MCPSchema, MCPSchemaDescriptor, SchemaInput, SchemaOutput } from "./schema.ts";
+
+/**
+ * A deliberate tool failure. Use a message safe to share with the caller and keep private details in `cause`.
+ * Return it for middleware to observe through `next()`, or throw it for middleware to catch.
+ * @example
+ * throw new MCPToolError("Issue not found");
+ */
+export class MCPToolError extends Error {
+  readonly #name = "MCPToolError";
+
+  override get name(): string {
+    return this.#name;
+  }
+
+  /** Distinguish a deliberate failure from ordinary data or an unexpected exception. */
+  static isMCPToolError(value: unknown): value is MCPToolError {
+    return typeof value === "object" && value !== null && #name in value;
+  }
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+  }
+}
 
 /** One invocation with the registered name, checked arguments and cancellation signal. */
-export interface MCPToolCall<TArguments = unknown> {
+export interface MCPToolCall<TArguments = unknown> extends MCPRound {
   readonly name: string;
   readonly arguments: TArguments;
   readonly signal: AbortSignal;
 }
 
-/** The handler receives the input schema's output and returns the output schema's input. */
+/** The handler receives the input schema's output. Only successful returns must fit the output schema's input. */
 export interface MCPToolValidate {
+  /** Describe the raw arguments with a converter or `{ schema, jsonSchema }`. Omit for a tool with no arguments. */
   readonly input?: MCPSchema;
-  readonly output?: MCPSchema;
+  /** Validate the final success. Publish a document only when a converter or explicit `jsonSchema` is available. */
+  readonly output?: StandardSchemaV1 | MCPSchemaDescriptor;
 }
 
-/** A reusable tool. Registration supplies its name. */
+/** A reusable tool registered by name. */
 export type MCPToolDefinition<
   TValidate extends MCPToolValidate | undefined = undefined,
   TReturn extends ToolReturn<TValidate> = ToolReturn<TValidate>,
 > = {
+  /** Replace the file-derived name. An explicit registration key takes precedence. */
+  readonly name?: string;
   readonly title?: string;
   readonly description?: string;
   readonly icons?: readonly {
@@ -73,18 +103,23 @@ type NonObject =
   | null
   | undefined
   | readonly unknown[];
-type ObjectInput<TValidate> = TValidate extends { input: infer TSchema extends MCPSchema }
-  ? StandardSchemaV1.InferInput<TSchema> extends NonObject
+type ObjectInput<TValidate> = TValidate extends { input: infer TSchema }
+  ? SchemaInput<TSchema> extends NonObject
     ? { input: never }
     : unknown
   : unknown;
 
 type Call<TValidate> = MCPToolCall<
-  TValidate extends { input: infer TSchema extends MCPSchema }
-    ? StandardSchemaV1.InferOutput<TSchema>
-    : Record<string, never>
+  TValidate extends { input: infer TSchema } ? SchemaOutput<TSchema> : Record<string, never>
 >;
 
-type ToolReturn<TValidate> = TValidate extends { output: infer TSchema extends MCPSchema }
-  ? StandardSchemaV1.InferInput<TSchema> | Promise<StandardSchemaV1.InferInput<TSchema>>
+type MaybePromise<T> = T | Promise<T>;
+type Completed<T> = T | ExplicitToolResult<T> | MCPToolError;
+type ToolReturn<TValidate> = TValidate extends { output: infer TSchema }
+  ? MaybePromise<
+      | Completed<SchemaInput<TSchema>>
+      | MCPToolWork<MaybePromise<Completed<SchemaInput<TSchema>>>>
+      | InputRequired
+      | MCPExtensionResult<MCPProtocolResult>
+    >
   : unknown;

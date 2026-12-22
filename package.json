@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/core/index.d.mts",
       "import": "./dist/core/index.mjs"
+    },
+    "./exts": {
+      "types": "./dist/core/exts.d.mts",
+      "import": "./dist/core/exts.mjs"
     }
   },
   "scripts": {
@@ -26,28 +30,34 @@
     "fmt": "oxlint --fix . && oxfmt .",
     "prepack": "pnpm build",
     "test": "vitest run",
+    "test:conformance": "node test/core/conformance/run.ts",
     "test:coverage": "vitest run --coverage",
     "test:runtimes": "pnpm build && node test/core/runtime/matrix.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
-    "h3-route-tools": "https://pkg.pr.new/sandros94/h3-route-tools@1fd54e6"
+    "fast-uri": "^3.1.9",
+    "h3-route-tools": "https://pkg.pr.new/sandros94/h3-route-tools@760e684"
   },
   "devDependencies": {
+    "@modelcontextprotocol/conformance": "0.2.0",
     "@types/node": "^26",
     "@vitest/coverage-v8": "^5.1.2",
+    "ajv": "8.20.0",
     "obuild": "^0.4.45",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "~7.0.2008",
+    "pathe": "^2.0.3",
+    "rolldown": "1.5.0",
     "simple-git-hooks": "^2.14.0",
     "typescript": "~7.0.2",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "h3": "^2.1.1"
+    "h3": "^2.1.2"
   },
   "resolutions": {
     "h3-mcp-tools": "link:."

@@ -1,0 +1,10 @@
+# SEP-2577 deprecated sampling and roots in 2026-07-28. Keep the scenarios running
+# so other checks, including wire validation and the HTTP 400 status, still count.
+server:
+  # This check requires requiredCapabilities.sampling. Our probe requires elicitation instead.
+  - server-stateless:sep-2575-server-rejects-undeclared-capability
+  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
+  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
+  # The mixed round requires all three methods. The capability probe offers only sampling.
+  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
+  - input-required-result-capability-check:sep-2322-respect-client-capabilities

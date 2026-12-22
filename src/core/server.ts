@@ -1,0 +1,214 @@
+import type { EventHandlerWithFetch, H3Event } from "h3";
+import type { JSONRPCOptions } from "h3-route-tools/json-rpc";
+import type { ProtocolFailure } from "h3-route-tools/json-rpc/internal";
+
+import { visible } from "./catalog.ts";
+import type { Catalog } from "./catalog.ts";
+import { checkedResult, page } from "./extensions.ts";
+import type { Extensions } from "./extensions.ts";
+import { MCPProtocolError, object, prefix, rpc, text, version } from "./protocol.ts";
+import { readRound } from "./round.ts";
+import { listenMethod } from "./subscriptions.ts";
+import type { MCPSubscriptions } from "./subscriptions.ts";
+import { checkMirrors } from "./tool-schema.ts";
+
+/** Information returned by discovery and the metadata of completed responses. */
+export interface MCPServerOptions {
+  readonly serverInfo?: {
+    readonly name: string;
+    readonly version: string;
+    readonly title?: string;
+    readonly description?: string;
+    readonly websiteUrl?: string;
+  };
+  readonly instructions?: string;
+  readonly pageSize?: number;
+  readonly subscriptions?: MCPSubscriptions;
+  readonly allowedOrigins?: JSONRPCOptions["allowedOrigins"];
+  readonly onError?: (failure: ProtocolFailure, event: H3Event) => void | Promise<void>;
+}
+
+const cache = { ttlMs: 0, cacheScope: "private" } as const;
+type Method = ReturnType<typeof rpc.method>;
+
+export function createServerEndpoint(
+  catalog: Catalog,
+  options: MCPServerOptions,
+  extensions: Extensions,
+): EventHandlerWithFetch {
+  const { tools, prompts, scopes, resources, templates } = catalog;
+  const {
+    instructions,
+    serverInfo,
+    allowedOrigins,
+    onError,
+    pageSize = 100,
+    subscriptions,
+  } = options;
+  const complete = { resultType: "complete" } as const;
+  const completions = [...prompts.values(), ...templates.values()].some(
+    (entry) => entry.operation.complete,
+  );
+  const hasResources = resources.size > 0 || templates.size > 0;
+  const capabilities = {
+    extensions: extensions.settings.size ? Object.fromEntries(extensions.settings) : undefined,
+    tools: tools.size ? { listChanged: subscriptions?.toolsListChanged } : undefined,
+    prompts: prompts.size ? { listChanged: subscriptions?.promptsListChanged } : undefined,
+    resources: hasResources
+      ? {
+          listChanged: subscriptions?.resourcesListChanged,
+          subscribe: subscriptions?.resourceSubscriptions,
+        }
+      : undefined,
+    completions: completions ? {} : undefined,
+  };
+
+  function list(key: string, select: (event: H3Event) => Promise<unknown[]>): Method {
+    return rpc.method({
+      async handler({ params }, event) {
+        const entries = await select(event);
+        const { items, nextCursor } = page(key, entries, object(params).cursor, pageSize);
+        return { ...complete, ...cache, [key]: items, nextCursor };
+      },
+    });
+  }
+
+  const methods: Record<string, Method> = {
+    "server/discover": rpc.method({
+      handler: () => ({
+        ...complete,
+        ...cache,
+        supportedVersions: [version],
+        capabilities,
+        instructions,
+      }),
+    }),
+  };
+  if (tools.size) {
+    methods["tools/list"] = list("tools", (event) =>
+      visible(tools.values(), scopes, (scope) => scope.listTools, event),
+    );
+    methods["tools/call"] = rpc.method({
+      handler({ params, signal, protocol, channel }, event) {
+        const { name, arguments: args = {} } = object(params);
+        const { token } = protocol;
+        return catalog.callTool(text(name), object(args), {
+          event,
+          signal,
+          round: readRound(object(params), protocol.capabilities),
+          onProgress:
+            token === undefined
+              ? undefined
+              : (update) =>
+                  channel.notify("notifications/progress", { ...update, progressToken: token }),
+        });
+      },
+    });
+  }
+  if (prompts.size) {
+    methods["prompts/list"] = list("prompts", (event) =>
+      visible(prompts.values(), scopes, (scope) => scope.listPrompts, event),
+    );
+    methods["prompts/get"] = rpc.method({
+      handler({ params, signal, protocol }, event) {
+        const { name, arguments: args = {} } = object(params);
+        const round = readRound(object(params), protocol.capabilities);
+        return catalog.getPrompt(text(name), strings(args), { signal, event, round });
+      },
+    });
+  }
+  if (hasResources) {
+    methods["resources/list"] = list("resources", (event) =>
+      visible(resources.values(), scopes, (scope) => scope.listResources, event),
+    );
+    methods["resources/templates/list"] = list("resourceTemplates", (event) =>
+      visible(templates.values(), scopes, (scope) => scope.listResourceTemplates, event),
+    );
+    methods["resources/read"] = rpc.method({
+      handler({ params, signal, protocol }, event) {
+        const round = readRound(object(params), protocol.capabilities);
+        return catalog.readResource(text(object(params).uri), { event, signal, round });
+      },
+    });
+  }
+  if (completions) methods["completion/complete"] = completionMethod(catalog);
+  if (subscriptions) {
+    if (
+      (subscriptions.toolsListChanged && !tools.size) ||
+      (subscriptions.promptsListChanged && !prompts.size) ||
+      ((subscriptions.resourcesListChanged || subscriptions.resourceSubscriptions) && !hasResources)
+    )
+      throw new TypeError(
+        "Register the corresponding tools, prompts or resources before offering change notifications",
+      );
+    methods["subscriptions/listen"] = listenMethod(subscriptions);
+  }
+  const middleware = extensions.install(methods, pageSize);
+  return rpc.endpoint(
+    { methods, middleware: [dispatch, ...middleware], onError },
+    { allowedOrigins },
+  );
+
+  // Check routing headers before a plugin can act on the target. Attach server metadata once,
+  // including when middleware replaces a result or short-circuits the method.
+  async function dispatch(
+    call: Parameters<Method["handler"]>[0],
+    event: H3Event,
+    next: () => Promise<unknown>,
+  ) {
+    if (call.method === "tools/call") {
+      const { name, arguments: args = {} } = object(call.params);
+      const tool = tools.get(text(name));
+      if (tool) checkMirrors(tool.operation.schema.mirrors, object(args), event.req.headers);
+    } else extensions.checkName(call, event.req.headers);
+    const result = checkedResult(await next());
+    return serverInfo
+      ? { ...result, _meta: { ...result._meta, [prefix + "serverInfo"]: serverInfo } }
+      : result;
+  }
+}
+
+function completionMethod({ prompts, templates }: Catalog): Method {
+  return rpc.method({
+    async handler({ params, signal }, event) {
+      const { ref, argument, context } = object(params);
+      const target = object(ref);
+      const prompt =
+        target.type === "ref/prompt" ? prompts.get(text(target.name))?.operation : undefined;
+      const template =
+        target.type === "ref/resource" ? templates.get(text(target.uri))?.operation : undefined;
+      const key = text(object(argument).name);
+      const suggest =
+        prompt && Object.hasOwn(prompt.arguments, key)
+          ? prompt.complete
+          : template?.variables.includes(key)
+            ? template.complete
+            : undefined;
+      if (!suggest) throw new MCPProtocolError("params");
+      const name = template?.name ?? text(target.name);
+      const prior = context === undefined ? undefined : object(context).arguments;
+      const completion = await suggest(
+        {
+          name,
+          signal,
+          argument: { name: key, value: text(object(argument).value) },
+          context: prior === undefined ? undefined : { arguments: strings(prior) },
+        },
+        event,
+      );
+      if (
+        completion.values.length > 100 ||
+        !completion.values.every((value) => typeof value === "string")
+      )
+        throw new TypeError("Expected at most 100 string completions");
+      return { resultType: "complete", completion };
+    },
+  });
+}
+
+function strings(value: unknown): Record<string, string> {
+  const fields = object(value);
+  if (!Object.values(fields).every((entry) => typeof entry === "string"))
+    throw new MCPProtocolError("params");
+  return fields as Record<string, string>;
+}

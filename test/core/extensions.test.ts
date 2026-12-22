@@ -1,0 +1,254 @@
+import { H3 } from "h3";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { defineMCP, defineMCPPlugin, defineTool, MCPRequestError } from "../../src/core/index.ts";
+
+const version = "2026-07-28";
+const id = "com.example/builds";
+function post(
+  method: string,
+  params: Record<string, unknown> = {},
+  name?: string,
+  signedIn = false,
+) {
+  const _meta = {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientInfo": { name: "consumer", version: "1" },
+    "io.modelcontextprotocol/clientCapabilities": { extensions: { [id]: {} } },
+  };
+  return {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "mcp-method": method,
+      "mcp-protocol-version": version,
+      ...(name !== undefined && { "mcp-name": name }),
+      ...(signedIn && { authorization: "Bearer example" }),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 0, method, params: { _meta, ...params } }),
+  };
+}
+
+describe("protocol plugins", () => {
+  it("publishes only installed settings, dispatches methods and checks mirrors before plugins", async () => {
+    const seen: string[] = [];
+    const builds = defineMCPPlugin((host, { queue }: { queue: string }) =>
+      host.extension(id, {
+        settings: { history: true },
+        methods: {
+          "builds/get": {
+            nameParam: "buildId",
+            handler(call, event) {
+              expect(call.id).toBe(0);
+              expect(call.clientCapabilities.extensions).toEqual({ [id]: {} });
+              expect(call.meta["io.modelcontextprotocol/protocolVersion"]).toBe(version);
+              expect(event.req.bodyUsed).toBe(true);
+              return {
+                resultType: "complete",
+                queue,
+                build: call.params.buildId,
+                _meta: { "com.example/rev": 2 },
+              };
+            },
+          },
+        },
+      }),
+    );
+    const serverInfo = { name: "ci", version: "1" };
+    const server = defineMCP({ serverInfo })
+      .register(builds({ queue: "private" }))
+      .useProtocol(async (call, _event, next) => {
+        seen.push(call.method);
+        return next();
+      });
+    const discover = await server.request("/", post("server/discover"));
+    expect(await discover.json()).toMatchObject({
+      result: { capabilities: { extensions: { [id]: { history: true } } } },
+    });
+    for (const name of [undefined, "wrong"]) {
+      const bad = await server.request("/", post("builds/get", { buildId: "42" }, name));
+      expect(bad.status).toBe(400);
+      expect(await bad.json()).toMatchObject({ error: { code: -32020 } });
+    }
+    const res = await server.request("/", post("builds/get", { buildId: "42" }, "=?base64?NDI=?="));
+    expect(await res.json()).toEqual({
+      jsonrpc: "2.0",
+      id: 0,
+      result: {
+        resultType: "complete",
+        queue: "private",
+        build: "42",
+        _meta: { "com.example/rev": 2, "io.modelcontextprotocol/serverInfo": serverInfo },
+      },
+    });
+    expect(seen).toEqual(["server/discover", "builds/get"]);
+    expect((await defineMCP().request("/", post("builds/get"))).status).toBe(404);
+  });
+
+  it("checks raw tool parameter mirrors before protocol middleware", async () => {
+    const guard = vi.fn<() => void>();
+    const server = defineMCP()
+      .useProtocol(guard)
+      .tool(
+        "build",
+        defineTool({
+          validate: { input: z.object({ ref: z.string().meta({ "x-mcp-header": "Ref" }) }) },
+          handler: () => "done",
+        }),
+      );
+    const request = post("tools/call", { name: "build", arguments: { ref: "main" } }, "build");
+    const bad = await server.request("/", request);
+    expect(bad.status).toBe(400);
+    expect(guard).not.toHaveBeenCalled();
+    const ok = await server.request("/", {
+      ...request,
+      headers: { ...request.headers, "mcp-param-ref": "main" },
+    });
+    expect(ok.status).toBe(200);
+    expect(guard).toHaveBeenCalledOnce();
+  });
+
+  it("allows discovery, challenges only protected calls before work and preserves the native guard", async () => {
+    const run = vi.fn<() => string>(() => "done");
+    const plugin = defineMCPPlugin((host, { status }: { status: 401 | 403 }) =>
+      host.useProtocol((call, event) => {
+        if (
+          call.method !== "tools/call" ||
+          call.params.name !== "deploy" ||
+          event.req.headers.has("authorization")
+        )
+          return;
+        event.res.errHeaders.set("WWW-Authenticate", 'Bearer realm="example"');
+        throw new MCPRequestError(1001, "Access required", { status });
+      }),
+    );
+    for (const status of [401, 403] as const) {
+      const server = defineMCP()
+        .register(plugin({ status }))
+        .tool(
+          "deploy",
+          defineTool({
+            middleware: [
+              (_call, event) => {
+                if (!event.req.headers.has("authorization")) throw new Error("Denied");
+              },
+            ],
+            handler: run,
+          }),
+        );
+      const app = new H3().all("/mcp", server.endpoint);
+      const listing = await app.request("/mcp", post("tools/list"));
+      expect(await listing.json()).toMatchObject({ result: { tools: [{ name: "deploy" }] } });
+      const params = { name: "deploy" };
+      const mismatch = await app.request("/mcp", post("tools/call", params, "other"));
+      expect(mismatch.status).toBe(400);
+      const denied = await app.request("/mcp", post("tools/call", params, "deploy"));
+      expect(denied.status).toBe(status);
+      expect(denied.headers.get("www-authenticate")).toBe('Bearer realm="example"');
+      expect(await denied.json()).toMatchObject({
+        error: { code: 1001, message: "Access required" },
+      });
+      await expect(server.callTool("deploy", {})).rejects.toThrow("Denied");
+      expect(run).not.toHaveBeenCalled();
+      const ok = await app.request("/mcp", post("tools/call", params, "deploy", true));
+      expect(await ok.json()).toMatchObject({ result: { content: [{ text: "done" }] } });
+      expect(ok.headers.has("www-authenticate")).toBe(false);
+      expect(run).toHaveBeenCalledOnce();
+      run.mockClear();
+    }
+  });
+
+  it("streams only on notification and keeps declared errors distinct from exceptions", async () => {
+    const server = defineMCP().extension(id, {
+      methods: {
+        "builds/watch": {
+          async handler({ params, notify, signal }) {
+            if (params.error === "known")
+              throw new MCPRequestError(-32602, "Invalid build", { data: { field: "build" } });
+            if (params.error) throw new Error("private");
+            signal.throwIfAborted();
+            await notify("notifications/builds/changed", { state: "done" });
+            return { resultType: "complete" };
+          },
+        },
+      },
+    });
+    for (const [error, expected] of [
+      ["known", { code: -32602, data: { field: "build" } }],
+      ["other", { code: -32603 }],
+    ] as const) {
+      const r = await server.request("/", post("builds/watch", { error }));
+      expect(await r.json()).toMatchObject({ error: expected });
+    }
+    const stream = await server.request("/", post("builds/watch"));
+    expect(stream.headers.get("content-type")).toContain("text/event-stream");
+    expect(await stream.text()).toMatch(/notifications\/builds\/changed.*complete/s);
+  });
+
+  it("propagates reader cancellation to the extension handler", async () => {
+    const stopped = Promise.withResolvers<void>();
+    const server = defineMCP().extension(id, {
+      methods: {
+        "builds/watch": {
+          async handler({ notify, signal }) {
+            signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+            await notify("notifications/builds/changed", { state: "running" });
+            await stopped.promise;
+            return { resultType: "complete" };
+          },
+        },
+      },
+    });
+    const response = await server.request("/", post("builds/watch"));
+    const reader = response.body!.getReader();
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel();
+    await stopped.promise;
+  });
+
+  it("passes through assigned MCP codes but rejects reserved JSON-RPC and retired codes", async () => {
+    const server = defineMCP().extension(id, {
+      methods: {
+        "builds/get": {
+          handler() {
+            throw new MCPRequestError(-32023, "Not found");
+          },
+        },
+      },
+    });
+    expect(await (await server.request("/", post("builds/get"))).json()).toMatchObject({
+      error: { code: -32023 },
+    });
+    for (const code of [-32700, -32603, -32002, -32042, 1.5])
+      expect(() => new MCPRequestError(code, "invalid")).toThrow(/MCP error code/);
+  });
+
+  it("refuses ambiguous protocol ownership, including a mounted child's global hooks", () => {
+    const method = { handler: () => ({ resultType: "complete" }) };
+    for (const key of ["server/discover", "tools/call", "rpc.reserved"]) {
+      expect(() =>
+        defineMCP()
+          .extension(id, { methods: { [key]: method } })
+          .freeze(),
+      ).toThrow(/method/);
+    }
+    expect(() => defineMCP().extension("missing-prefix", {}).freeze()).toThrow(/identifier/);
+    expect(() => defineMCP().extension(id, {}).extension(id, {}).freeze()).toThrow(/Duplicate/);
+    const methods = { "builds/get": method };
+    expect(() =>
+      defineMCP().extension(id, { methods }).extension("org.example/other", { methods }).freeze(),
+    ).toThrow(/method/);
+    expect(() => defineMCP().mount("child", defineMCP().extension(id, {}))).toThrow(/root/);
+    expect(() =>
+      defineMCP().mount(
+        "child",
+        defineMCP().useProtocol(() => {}),
+      ),
+    ).toThrow(/root/);
+    const server = defineMCP().freeze();
+    expect(() => server.extension(id, {})).toThrow(/frozen/);
+    expect(() => server.useProtocol(() => {})).toThrow(/frozen/);
+  });
+});

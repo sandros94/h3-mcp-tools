@@ -1,0 +1,518 @@
+import { H3, H3Event, toRequest, useSession } from "h3";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
+import * as mini from "zod/mini";
+
+import {
+  MCPToolError,
+  defineMCP,
+  defineMCPHandler,
+  defineMCPPlugin,
+  definePrompt,
+  defineTool,
+  toolResult,
+} from "../../src/core/index.ts";
+import type { JSONSchemaDocument, MCP } from "../../src/core/index.ts";
+
+const version = "2026-07-28";
+const prefix = "io.modelcontextprotocol/";
+const metadata = { [prefix + "protocolVersion"]: version, [prefix + "clientCapabilities"]: {} };
+const serverInfo = { name: "tracker", version: "1" };
+function post(
+  method: string,
+  params: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+  id: unknown = 0,
+) {
+  return {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "mcp-method": method,
+      "mcp-protocol-version": version,
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", method, params: { _meta: metadata, ...params }, id }),
+  };
+}
+const params = { name: "lookup", arguments: { id: "007" } };
+const mirrors = { "mcp-name": "lookup", "mcp-param-issue": "007" };
+
+describe("defineMCP", () => {
+  it("keeps explicit keys ahead of file names for tools and prompts", async () => {
+    const lookup = defineTool({ name: "file.tool", handler: (call) => call.name });
+    const summary = definePrompt({
+      name: "file.prompt",
+      handler: (call) => [{ role: "user", content: { type: "text", text: call.name } }],
+    });
+    const server = defineMCP({ tools: { lookup } }).prompt("summary", summary);
+
+    expectTypeOf(server.callTool<"file.tool">)
+      .parameter(0)
+      .toBeNever();
+    expectTypeOf(server.getPrompt<"file.prompt">)
+      .parameter(0)
+      .toBeNever();
+    expect(await server.callTool("lookup", {})).toMatchObject({ content: [{ text: "lookup" }] });
+    expect(await server.getPrompt("summary", {})).toMatchObject({
+      messages: [{ content: { text: "summary" } }],
+    });
+    expect(() => defineMCP().tool("", lookup).freeze()).toThrow(/tool name/);
+    expect(() => defineMCP().prompt("", summary).freeze()).toThrow(/prompt name/);
+  });
+
+  it("serves discovery, checks raw mirrored values and shares tool transforms with native calls", async () => {
+    const log: string[] = [];
+    const lookup = defineTool({
+      validate: {
+        input: z
+          .object({ id: z.string().regex(/^\d+$/).meta({ "x-mcp-header": "Issue" }) })
+          .transform((v) => {
+            log.push("input");
+            return Number(v.id);
+          }),
+        output: z
+          .string()
+          .transform((v) => {
+            log.push("output");
+            return Number(v);
+          })
+          .pipe(z.number().int()),
+      },
+      middleware: [
+        async (call, event, next) => {
+          log.push("before " + call.arguments);
+          expect(event).toBeInstanceOf(H3Event);
+          const result = await next();
+          log.push("after");
+          return result;
+        },
+      ],
+      handler(call, event) {
+        log.push(call.name + " " + event.url.pathname);
+        return String(call.arguments);
+      },
+    });
+    const mcp = defineMCP({ serverInfo, tools: { lookup } });
+    const app = new H3().all("/mcp", mcp.endpoint);
+    const discover = await app.request("/mcp", post("server/discover"));
+    expect(await discover.json()).toMatchObject({
+      id: 0,
+      result: {
+        resultType: "complete",
+        supportedVersions: [version],
+        capabilities: { tools: {} },
+        ttlMs: 0,
+        cacheScope: "private",
+        _meta: { [prefix + "serverInfo"]: serverInfo },
+      },
+    });
+    const list = await mcp.request("/", post("tools/list"));
+    expect(await list.json()).toMatchObject({
+      result: {
+        tools: [
+          {
+            name: "lookup",
+            inputSchema: { type: "object", properties: { id: { "x-mcp-header": "Issue" } } },
+            outputSchema: { type: "integer" },
+          },
+        ],
+      },
+    });
+    const mismatches: Record<string, string>[] = [
+      { "mcp-param-issue": "7" },
+      { "mcp-name": "other" },
+      { "mcp-method": "other" },
+    ];
+    for (const override of mismatches) {
+      const denied = await mcp.request(
+        "/",
+        post("tools/call", params, { ...mirrors, ...override }),
+      );
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toMatchObject({ id: 0, error: { code: -32020 } });
+    }
+    expect(log).toEqual([]);
+    const response = await app.request(
+      "/mcp",
+      post("tools/call", params, { ...mirrors, "mcp-param-issue": "=?base64?MDA3?=" }),
+    );
+    expect(await response.json()).toMatchObject({
+      id: 0,
+      result: {
+        resultType: "complete",
+        structuredContent: 7,
+        content: [{ type: "text", text: "7" }],
+      },
+    });
+    expect(log).toEqual(["input", "before 7", "lookup /mcp", "after", "output"]);
+    log.length = 0;
+    const event = new H3Event(toRequest("/other", { method: "POST", body: "unrelated" }));
+    const native = await mcp.callTool("lookup", { id: "007" }, { event });
+    expect(event.req.bodyUsed).toBe(false);
+    if (native.resultType !== "complete") throw new Error("Expected a completed lookup");
+    expect(native.structuredContent).toBe(7);
+    expectTypeOf(native.structuredContent).toEqualTypeOf<number | undefined>();
+    expect(log).toEqual(["input", "before 7", "lookup /other", "after", "output"]);
+    const unknown: string = "unknown";
+    await expect(mcp.callTool(unknown, {})).rejects.toMatchObject({ code: -32602 });
+    // @ts-expect-error literal names must exist
+    await expect(mcp.callTool("bad", {})).rejects.toMatchObject({ code: -32602 });
+    // @ts-expect-error callers supply the input, not the transformed number
+    expect(await mcp.callTool("lookup", 7)).toMatchObject({ isError: true });
+  });
+
+  it("uses explicit documents for discovery and raw headers, but the original validators for calls", async () => {
+    const parse = vi.fn<(id: string) => number>(Number);
+    const input: JSONSchemaDocument = {
+      type: "object",
+      properties: { id: { "type": "string", "x-mcp-header": "issue" } },
+      required: ["id"],
+    };
+    const lookup = defineTool({
+      validate: {
+        input: {
+          schema: mini.object({ id: mini.pipe(mini.string(), mini.transform(parse)) }),
+          jsonSchema: input,
+        },
+        output: {
+          schema: z.enum(["yes", "no"]).transform((value) => value === "yes"),
+          jsonSchema: { type: "boolean" },
+        },
+      },
+      middleware: [
+        ({ arguments: args }, _event, next) => {
+          expectTypeOf(args.id).toEqualTypeOf<number>();
+          return next();
+        },
+      ],
+      handler: ({ arguments: args }) => (args.id === 7 ? "yes" : "no"),
+    });
+    const server = defineMCP().tool("lookup", lookup).freeze();
+    const list = await server.request("/", post("tools/list"));
+    expect(await list.json()).toMatchObject({
+      result: {
+        tools: [{ name: "lookup", inputSchema: input, outputSchema: { type: "boolean" } }],
+      },
+    });
+    const mismatch = await server.request(
+      "/",
+      post("tools/call", params, { ...mirrors, "mcp-param-issue": "7" }),
+    );
+    expect(mismatch.status).toBe(400);
+    expect(parse).not.toHaveBeenCalled();
+    const result = await server.request("/", post("tools/call", params, mirrors));
+    expect(await result.json()).toMatchObject({ result: { structuredContent: true } });
+    expect(parse).toHaveBeenCalledOnce();
+
+    const native = await server.callTool("lookup", { id: "008" });
+    if (native.resultType !== "complete") throw new Error("Expected a completed lookup");
+    expectTypeOf(native.structuredContent).toEqualTypeOf<boolean | undefined>();
+    expect(native.structuredContent).toBe(false);
+    // @ts-expect-error Native calls supply the string, not the transformed number.
+    expect(await server.callTool("lookup", { id: 7 })).toMatchObject({ isError: true });
+    // @ts-expect-error The handler must return the validator's input, not its boolean output.
+    defineTool({ validate: lookup.validate, handler: () => true });
+  });
+
+  it("validates and transforms output without publishing a schema when no converter exists", async () => {
+    const output = mini.pipe(mini.string().check(mini.regex(/^\d+$/)), mini.transform(Number));
+    const lookup = defineTool({
+      validate: { input: z.object({ id: z.string() }), output },
+      handler: ({ arguments: args }) => args.id,
+    });
+    const server = defineMCP({ tools: { lookup } });
+    const list = await server.request("/", post("tools/list"));
+    const body = await list.json();
+    expect(body).toMatchObject({ result: { tools: [{ inputSchema: { type: "object" } }] } });
+    expect(body).not.toHaveProperty("result.tools.0.outputSchema");
+    const result = await server.request("/", post("tools/call", params, { "mcp-name": "lookup" }));
+    expect(await result.json()).toMatchObject({ result: { structuredContent: 7 } });
+    const native = await server.callTool("lookup", { id: "007" });
+    if (native.resultType !== "complete") throw new Error("Expected a completed lookup");
+    expectTypeOf(native.structuredContent).toEqualTypeOf<number | undefined>();
+    expect(native.structuredContent).toBe(7);
+    await expect(server.callTool("lookup", { id: "bad" })).rejects.toThrow(
+      "Invalid output from tool lookup",
+    );
+    // @ts-expect-error The validation-only output still constrains the handler.
+    defineTool({ validate: { output }, handler: () => 7 });
+  });
+
+  it("uses metadata, version and method errors without calling an application", async () => {
+    const handler = vi.fn<() => string>(() => "hello");
+    const mcp = defineMCP({ tools: { lookup: defineTool({ handler }) } });
+    const old = "2025-11-25";
+    for (const [request, status, code] of [
+      [post("tools/list", { _meta: {} }), 400, -32602],
+      [
+        post(
+          "tools/list",
+          { _meta: { ...metadata, [prefix + "protocolVersion"]: old } },
+          { "mcp-protocol-version": old },
+        ),
+        400,
+        -32022,
+      ],
+      [post("missing"), 404, -32601],
+      [post("tools/call", { name: "missing" }, { "mcp-name": "missing" }), 200, -32602],
+      [post("tools/call", params, mirrors, null), 200, -32600],
+      [post("tools/call", params, mirrors, 1.5), 200, -32600],
+    ] as const) {
+      const res = await mcp.request("/", request);
+      expect(res.status).toBe(status);
+      expect(await res.json()).toMatchObject({ error: { code } });
+    }
+    const notification = post("tools/call", params, mirrors);
+    notification.body = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: { _meta: metadata, name: "lookup" },
+    });
+    expect((await mcp.request("/", notification)).status).toBe(400);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("keeps actionable tool failures separate from faults and private exceptions", async () => {
+    const error = new MCPToolError("Try another issue", { cause: Error("private") });
+    const handler = vi.fn<() => void>();
+    const mcp = defineMCP({
+      tools: {
+        input: defineTool({ validate: { input: z.object({ n: z.number() }) }, handler }),
+        returned: defineTool({ validate: { output: z.number() }, handler: () => error }),
+        thrown: defineTool({
+          handler() {
+            throw error;
+          },
+        }),
+        fail: defineTool({
+          handler() {
+            throw Error("private");
+          },
+        }),
+        invalid: defineTool({ validate: { output: z.number().min(5) }, handler: () => 0 }),
+      },
+    });
+    for (const name of ["returned", "thrown"] as const) {
+      expect(await mcp.callTool(name, {})).toMatchObject({
+        resultType: "complete",
+        isError: true,
+        content: [{ type: "text", text: error.message }],
+      });
+    }
+    const bad = await mcp.request(
+      "/",
+      post("tools/call", { name: "input" }, { "mcp-name": "input" }),
+    );
+    expect(await bad.json()).toMatchObject({ result: { isError: true } });
+    expect(handler).not.toHaveBeenCalled();
+    for (const name of ["fail", "invalid"]) {
+      const r = await mcp.request("/", post("tools/call", { name }, { "mcp-name": name }));
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({
+        jsonrpc: "2.0",
+        id: 0,
+        error: { code: -32603, message: "Internal error" },
+      });
+    }
+  });
+
+  it("exposes the server type without exporting a constructor", async () => {
+    const api = await import("../../src/core/index.ts");
+    expect(api).not.toHaveProperty("MCP");
+    expectTypeOf(api).not.toHaveProperty("MCP");
+    expectTypeOf(defineMCP()).toEqualTypeOf<MCP>();
+  });
+
+  it("snapshots children, applies prefixes and filters parent first before pagination", async () => {
+    const order: string[] = [];
+    const lookup = defineTool({ handler: ({ name }) => name });
+    const child = defineMCP({
+      base: "github",
+      listTools(tools) {
+        order.push("child");
+        return tools;
+      },
+    }).tool("lookup", lookup);
+    const root = defineMCP({
+      base: "platform",
+      pageSize: 1,
+      listTools(tools) {
+        order.push("parent");
+        return tools;
+      },
+    })
+      .mount("support", child)
+      .tool("local", lookup);
+    child.tool("later", lookup);
+    const name = "platform.support.github.lookup";
+    expect(await root.callTool(name, {})).toMatchObject({
+      content: [{ type: "text", text: name }],
+    });
+    // @ts-expect-error a later registration does not change the snapshot
+    await expect(root.callTool("platform.support.github.later", {})).rejects.toMatchObject({
+      code: -32602,
+    });
+    const page = (await (await root.request("/", post("tools/list"))).json()) as {
+      result: { nextCursor: string };
+    };
+    expect(page).toMatchObject({ result: { tools: [{ name }] } });
+    expect(order).toEqual(["parent", "child"]);
+    const next = await root.request("/", post("tools/list", { cursor: page.result.nextCursor }));
+    expect(await next.json()).toMatchObject({ result: { tools: [{ name: "platform.local" }] } });
+    expect(root.freeze()).toBe(root);
+    expect(() => root.tool("late", lookup)).toThrow(/frozen/i);
+  });
+
+  it("uses the same prompt and completion definitions for HTTP and native calls", async () => {
+    const prompt = definePrompt({
+      arguments: { issue: { required: true } },
+      complete: ({ argument }) => ({ values: [argument.value + "2"] }),
+      handler: (call) => [{ role: "user", content: { type: "text", text: call.arguments.issue } }],
+    });
+    const mcp = defineMCP().prompt("issue", prompt);
+    expect(await mcp.getPrompt("issue", { issue: "42" })).toMatchObject({
+      messages: [{ content: { text: "42" } }],
+    });
+    // @ts-expect-error required prompt argument
+    await expect(mcp.getPrompt("issue", {})).rejects.toMatchObject({ code: -32602 });
+    const r = await mcp.request(
+      "/",
+      post("completion/complete", {
+        ref: { type: "ref/prompt", name: "issue" },
+        argument: { name: "issue", value: "4" },
+      }),
+    );
+    expect(await r.json()).toMatchObject({ result: { completion: { values: ["42"] } } });
+  });
+});
+
+describe("defineMCPHandler", () => {
+  it("uses h3 sessions to filter listings through both the mounted route and fetch", async () => {
+    const session = { password: "s".repeat(32) };
+    const handler = defineMCPHandler({
+      tools: {
+        lookup: defineTool({
+          async handler(_call, event) {
+            await (await useSession(event, session)).update({ show: true });
+            return "ok";
+          },
+        }),
+      },
+      async listTools(tools, event) {
+        return (await useSession(event, session)).data.show ? tools : [];
+      },
+    });
+    expectTypeOf(handler).toEqualTypeOf<MCP["endpoint"]>();
+    const app = new H3().all("/mcp", handler);
+    const first = await app.request("/mcp", post("tools/list"));
+    expect(await first.json()).toMatchObject({ result: { tools: [] } });
+    const call = await app.request(
+      "/mcp",
+      post("tools/call", { name: "lookup" }, { "mcp-name": "lookup" }),
+    );
+    const cookie = call.headers.get("set-cookie")!.split(";")[0]!;
+    const next = await handler.fetch(toRequest("/mcp", post("tools/list", {}, { cookie })));
+    expect(await next.json()).toMatchObject({ result: { tools: [{ name: "lookup" }] } });
+  });
+});
+
+describe("defineMCPPlugin", () => {
+  it("applies plugin middleware to the host but isolates mounted middleware", async () => {
+    const trace: string[] = [];
+    const hostPlugin = defineMCPPlugin((mcp, label: string) =>
+      mcp.use(async (call, event, next) => {
+        trace.push(`${label}:${call.name}:${event.url.pathname}`);
+        await next();
+        trace.push("after");
+      }),
+    );
+    const tool = defineTool({
+      handler() {
+        trace.push("handler");
+        return 42;
+      },
+    });
+    const child = defineMCP().tool("run", tool).register(hostPlugin("child"));
+    const mcp = defineMCP().tool("run", tool).mount("nested", child).register(hostPlugin("host"));
+    child.use(() => {
+      throw new Error("not part of the mount");
+    });
+    await mcp.callTool("run", {});
+    await mcp.request(
+      "/api",
+      post("tools/call", { name: "nested.run" }, { "mcp-name": "nested.run" }),
+    );
+    expect(trace).toEqual([
+      "host:run:/",
+      "handler",
+      "after",
+      "host:nested.run:/api",
+      "child:nested.run:/api",
+      "handler",
+      "after",
+      "after",
+    ]);
+    expect(() => mcp.use(() => {})).toThrow(/frozen/);
+  });
+
+  it("keeps the first tool's input and output types on duplicates", async () => {
+    const tool = defineTool({
+      validate: { input: z.object({ id: z.string() }), output: z.number() },
+      handler: () => 42,
+    });
+    const mcp = defineMCP()
+      .tool("run", tool)
+      .tool(
+        "run",
+        defineTool({
+          validate: { input: z.object({ other: z.number() }), output: z.string() },
+          handler: () => "other",
+        }),
+      );
+    const result = await mcp.callTool("run", { id: "1" });
+    if (result.resultType !== "complete") throw new Error("Expected a complete result");
+    expectTypeOf(result.structuredContent).toEqualTypeOf<number | undefined>();
+    expect(result.structuredContent).toBe(42);
+    // @ts-expect-error the duplicate never replaced the first tool's input schema
+    expect(await mcp.callTool("run", { other: 1 })).toMatchObject({ isError: true });
+  });
+
+  it("extends the host with typed tools", async () => {
+    const plugin = defineMCPPlugin((mcp, options: { text: string }) =>
+      mcp.tool("hello", defineTool({ handler: () => options.text })),
+    );
+    const mcp = defineMCP().register(plugin({ text: "hello" }));
+    expect(await mcp.callTool("hello", {})).toMatchObject({
+      content: [{ type: "text", text: "hello" }],
+    });
+  });
+});
+
+describe("toolResult", () => {
+  it("distinguishes explicit content from plain data and preserves falsy structured results", async () => {
+    const mcp = defineMCP({
+      tools: {
+        data: defineTool({ handler: () => ({ content: "data", isError: true }) }),
+        custom: defineTool({
+          validate: { output: z.stringbool() },
+          handler: () =>
+            toolResult({ structuredContent: "false", content: [{ type: "text", text: "no" }] }),
+        }),
+        empty: defineTool({ handler: () => null }),
+      },
+    });
+    expect(await mcp.callTool("data", {})).toMatchObject({
+      structuredContent: { content: "data", isError: true },
+    });
+    expect(await mcp.callTool("custom", {})).toMatchObject({
+      structuredContent: false,
+      content: [{ type: "text", text: "no" }],
+    });
+    expect(await mcp.callTool("empty", {})).toMatchObject({
+      structuredContent: null,
+      content: [{ type: "text", text: "null" }],
+    });
+  });
+});

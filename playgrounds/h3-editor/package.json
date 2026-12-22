@@ -1,0 +1,15 @@
+{
+  "name": "playground-h3-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/app.ts",
+    "start": "node src/app.ts"
+  },
+  "dependencies": {
+    "h3": "^2.1.2",
+    "h3-mcp-tools": "workspace:*",
+    "pathe": "^2.0.3",
+    "unjwt": "^0.9.3"
+  }
+}

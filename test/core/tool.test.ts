@@ -4,8 +4,8 @@ import { checkSchema } from "h3-route-tools/internal";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 
-import { defineTool } from "../../src/core/index.ts";
-import type { MCPSchema, MCPToolCall } from "../../src/core/index.ts";
+import { MCPToolError, defineTool } from "../../src/core/index.ts";
+import type { MCPToolCall } from "../../src/core/index.ts";
 
 const input = z.object({ id: z.string() }).transform(({ id }) => Number(id));
 const output = z.stringbool();
@@ -50,6 +50,32 @@ describe("defineTool", () => {
     });
   });
 
+  it("allows deliberate failures alongside schema-checked successes", async () => {
+    const failure = new MCPToolError("Issue not found");
+    const validate = { input, output };
+    const lookup = defineTool({
+      validate,
+      handler: (call) => (call.arguments === 7 ? "true" : failure),
+    });
+    const load = defineTool({
+      validate,
+      async handler(call, event) {
+        if (call.arguments === 0) throw failure;
+        return lookup.handler(call, event);
+      },
+    });
+    const event = new H3Event(toRequest("/mcp"));
+    const call = { name: "lookup", arguments: 1, signal: event.req.signal };
+
+    expect(lookup.handler(call, event)).toBe(failure);
+    await expect(load.handler(call, event)).resolves.toBe(failure);
+    await expect(load.handler({ ...call, arguments: 0 }, event)).rejects.toBe(failure);
+    await expect(load.handler({ ...call, arguments: 7 }, event)).resolves.toBe("true");
+    expectTypeOf<Awaited<ReturnType<typeof load.handler>>>().toEqualTypeOf<"true" | MCPToolError>();
+    // @ts-expect-error An ordinary Error is neither a deliberate failure nor a valid string result.
+    defineTool({ validate, handler: () => new Error("Internal failure") });
+  });
+
   it("keeps plain handler results without requiring schemas", () => {
     const definition = { handler: () => ({ content: "data", isError: false }) };
     const tool = defineTool(definition);
@@ -64,14 +90,21 @@ describe("defineTool", () => {
     >();
   });
 
-  it("requires both Standard interfaces and an object input, but allows scalar output", () => {
+  it("requires a document for input and a validator for every supplied document", () => {
     const validateOnly: StandardSchemaV1 = input;
     const describeOnly: StandardJSONSchemaV1 = output;
     const handler = () => "false";
 
-    expectTypeOf<MCPSchema>().toEqualTypeOf<StandardSchemaV1 & StandardJSONSchemaV1>();
-    defineTool({ validate: { input }, handler });
-    defineTool({ validate: { output }, handler });
+    const entry = { schema: validateOnly, jsonSchema: { type: "object" } };
+    const tool = defineTool({ validate: { input: entry, output: validateOnly }, handler });
+    expect(tool.validate.input).toBe(entry);
+    expect(tool.validate.output).toBe(validateOnly);
+    // @ts-expect-error A descriptor cannot omit its validator.
+    defineTool({ validate: { input: { jsonSchema: {} } }, handler });
+    // @ts-expect-error An explicit output document must be an object.
+    defineTool({ validate: { output: { schema: output, jsonSchema: true } }, handler });
+    // @ts-expect-error Descriptors cannot hide a non-object input.
+    defineTool({ validate: { input: { ...entry, schema: z.string() } }, handler });
     // @ts-expect-error The schema must also describe its input as JSON Schema.
     defineTool({ validate: { input: validateOnly }, handler });
     // @ts-expect-error An output converter alone cannot validate a handler result.
@@ -80,8 +113,6 @@ describe("defineTool", () => {
     defineTool({ validate: { input: z.string() }, handler });
     // @ts-expect-error MCP tool arguments cannot be an array.
     defineTool({ validate: { input: z.array(z.string()) }, handler });
-    // @ts-expect-error Registration supplies the name.
-    defineTool({ name: "lookup", handler });
   });
 
   it("does not widen the schemas to fit a handler", () => {
@@ -95,5 +126,31 @@ describe("defineTool", () => {
     defineTool({ validate, handler: () => true });
     // @ts-expect-error An async handler has the same output constraint.
     defineTool({ validate, handler: async () => true });
+  });
+});
+
+describe("MCPToolError", () => {
+  it("keeps the public message separate from the original cause", () => {
+    const cause = new Error("Private database details");
+    const failure = new MCPToolError("Issue not found", { cause });
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.name).toBe("MCPToolError");
+    expect(failure.message).toBe("Issue not found");
+    expect(failure.cause).toBe(cause);
+    expect(JSON.stringify(failure)).not.toContain(cause.message);
+  });
+
+  it("recognizes deliberate failures by identity, not by shape", () => {
+    const failure: unknown = new MCPToolError("Issue not found");
+
+    expect.assert(MCPToolError.isMCPToolError(failure));
+    expectTypeOf(failure).toEqualTypeOf<MCPToolError>();
+    expect(MCPToolError.isMCPToolError(new Error(failure.message))).toBe(false);
+    expect(MCPToolError.isMCPToolError({ name: failure.name, message: failure.message })).toBe(
+      false,
+    );
+    expect(MCPToolError.isMCPToolError(Object.create(MCPToolError.prototype))).toBe(false);
+    expect(MCPToolError.isMCPToolError(null)).toBe(false);
   });
 });

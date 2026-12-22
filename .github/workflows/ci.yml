@@ -46,5 +46,8 @@ jobs:
       - name: Test code
         run: pnpm test
 
+      - name: Test MCP server conformance
+        run: pnpm test:conformance
+
       - name: Publish to pkg.pr.new
         run: pnpx pkg-pr-new publish --pnpm
