@@ -10,7 +10,7 @@
 
 Serve [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) over stateless Streamable HTTP with h3.
 
-[Run the h3 playgrounds](playgrounds/README.md) to try a single tool with Zod, a conference planner with Valibot and Skills or an editor with lazy OAuth authorization.
+[Run the playgrounds](playgrounds/README.md) to try a single tool with Zod, a conference planner with Valibot and Skills, an editor with lazy OAuth authorization or a [Nitro sales report](playgrounds/README.md#nitro-sales) with persistent Tasks.
 
 ## Serve a route
 
@@ -31,6 +31,59 @@ export default defineMCPHandler({
 ```
 
 In an h3 app, register the handler with `app.all("/mcp", handler)`. You can also call `handler.fetch(request)` directly.
+
+## Discover files with Nitro
+
+Instead of writing a route, register `h3-mcp-tools/nitro` in `nitro.config.ts`. This example serves `/mcp` and looks for definitions in `server/mcp/`:
+
+```ts
+import mcp from "h3-mcp-tools/nitro";
+import { defineConfig } from "nitro";
+
+export default defineConfig({
+  serverDir: "./server",
+  modules: [mcp],
+  mcp: {
+    serverInfo: { name: "tracker", version: "1" },
+    resourceBaseURI: "repo://tracker/",
+  },
+});
+```
+
+You can also use `modules: ["h3-mcp-tools/nitro"]`. Set `mcp.route` to change the literal HTTP path. Set `mcp.dir` to change the directory under each Nitro server scan directory. For example, `dir: "ai/context"` scans `server/ai/context/` without changing `/mcp`.
+
+Default-export one definition per file. No `index.ts` is required.
+
+| File under `server/mcp/`   | Default export                | Registration                 |
+| -------------------------- | ----------------------------- | ---------------------------- |
+| `tools/issues/lookup.ts`   | `defineTool(...)`             | `issues.lookup`              |
+| `prompts/summary.ts`       | `definePrompt(...)`           | `summary`                    |
+| `resources/guide.ts`       | `defineResource(...)`         | `repo://tracker/guide`       |
+| `resources/issues/[id].ts` | `defineResourceTemplate(...)` | `repo://tracker/issues/{id}` |
+| `plugins/triage.ts`        | An `MCPPlugin`                | `server.register(plugin)`    |
+
+A tool or prompt can set a nonempty `name` to replace the entire file-derived name. For example, `name: "findIssue"` in `tools/issues/lookup/index.ts` registers `findIssue` instead of `issues.lookup`. The server's `base` still applies. An explicit key in code, such as `server.tool("lookup", definition)`, wins over `name`. For resources, see [Resource templates](#resource-templates).
+
+### Runtime configuration
+
+Use the `mcp` key in `nitro.config.ts` for static defaults: `serverInfo`, `instructions`, `pageSize`, `base`, `resourceBaseURI` and a string or list of strings for `allowedOrigins`. Nitro bundles these values at build time.
+
+For callbacks, regular expressions or plugins from other packages, default-export `defineMCPConfig()` from `server/mcp/index.ts`. It accepts `MCPOptions` plus `plugins`. Each field replaces its inline default.
+
+```ts
+import { skills } from "h3-mcp-tools/exts";
+import { defineMCPConfig } from "h3-mcp-tools/nitro";
+
+export default defineMCPConfig({
+  plugins: [
+    skills({
+      triage: { description: "Triage issues", body: "Use issues.lookup to read the issue." },
+    }),
+  ],
+});
+```
+
+Nitro uses the first `index.ts` in scan order. The server installs its `plugins` in array order, then registers files in scan directory order, sorted by path within each directory. It installs every default export under `plugins/` automatically. Register each plugin only once.
 
 ## Compose a server
 
@@ -223,6 +276,22 @@ await server.readResource("repo://tracker/issues/42");
 ```
 
 An absolute address stands alone. Relative addresses resolve against the definition's `baseURI`, then the nearest server's `resourceBaseURI` if `baseURI` is absent. End a directory base with `/` to keep its last segment.
+
+With `h3-mcp-tools/nitro` and `serverDir: "./server"`, `server/mcp/resources/issues/[id].ts` supplies the same template. Route groups such as `(docs)` and a trailing `/index` don't appear in the URI. A file such as `files/[name].json.ts` keeps the `.json` suffix.
+
+Set `uri` when the address doesn't fit a filename. For example, `server/mcp/resources/lookup.ts` can register a required query value:
+
+```ts
+import { defineResourceTemplate } from "h3-mcp-tools";
+
+export default defineResourceTemplate({
+  name: "Lookup",
+  uri: "repo://archive/issues?id={id}",
+  handler: ({ uri, params }) => [{ uri, text: `Issue ${params.id}` }],
+});
+```
+
+Use `{id}` in a file's `uri`. Without braces, Nitro registers a concrete resource. The address replaces the filename, so `lookup` isn't an alias. An explicit registration key in code takes precedence over `uri`.
 
 Use simple, nonempty variables. Separate them with URI delimiters, as in `orgs/{org}/issues/{id}`. The server matches literal text, including query order and trailing slashes, then decodes captures once. It rejects `.`, `..`, slashes, backslashes and NUL in decoded values. Repeated names must have the same value. Catch-all variables, optional expansions such as `{?id}`, and ambiguous pairs such as `{owner}-{name}` aren't supported.
 

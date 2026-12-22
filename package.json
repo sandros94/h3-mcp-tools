@@ -20,6 +20,10 @@
     "./exts": {
       "types": "./dist/core/exts.d.mts",
       "import": "./dist/core/exts.mjs"
+    },
+    "./nitro": {
+      "types": "./dist/nitro/index.d.mts",
+      "import": "./dist/nitro/index.mjs"
     }
   },
   "scripts": {
@@ -38,18 +42,20 @@
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
     "fast-uri": "^3.1.9",
-    "h3-route-tools": "https://pkg.pr.new/sandros94/h3-route-tools@760e684"
+    "h3-route-tools": "https://pkg.pr.new/sandros94/h3-route-tools@760e684",
+    "pathe": "^2.0.3",
+    "tinyglobby": "^0.2.17"
   },
   "devDependencies": {
     "@modelcontextprotocol/conformance": "0.2.0",
     "@types/node": "^26",
     "@vitest/coverage-v8": "^5.1.2",
     "ajv": "8.20.0",
+    "nitro": "3.0.261211-rc",
     "obuild": "^0.4.45",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "~7.0.2008",
-    "pathe": "^2.0.3",
     "rolldown": "1.5.0",
     "simple-git-hooks": "^2.14.0",
     "typescript": "~7.0.2",

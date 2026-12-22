@@ -1,14 +1,15 @@
-# h3 applications
+# MCP playgrounds
 
 Each app serves stateless MCP `2026-07-28` at `/mcp`. From the workspace root, run `pnpm install --frozen-lockfile` and `pnpm dev:prepare` for development. Run `pnpm build` instead of `pnpm dev:prepare` for deployment.
 
-| Application                                | Development                               | Production                                  |
-| ------------------------------------------ | ----------------------------------------- | ------------------------------------------- |
-| [Reading time](h3-reading-time/src/app.ts) | `pnpm -C playgrounds/h3-reading-time dev` | `pnpm -C playgrounds/h3-reading-time start` |
-| [Conference](h3-conference/src/app.ts)     | `pnpm -C playgrounds/h3-conference dev`   | `pnpm -C playgrounds/h3-conference start`   |
-| [Editor](h3-editor/src/app.ts)             | `pnpm -C playgrounds/h3-editor dev`       | `pnpm -C playgrounds/h3-editor start`       |
+| Application                                | Development                               | Production                                                                           |
+| ------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------ |
+| [Reading time](h3-reading-time/src/app.ts) | `pnpm -C playgrounds/h3-reading-time dev` | `pnpm -C playgrounds/h3-reading-time start`                                          |
+| [Conference](h3-conference/src/app.ts)     | `pnpm -C playgrounds/h3-conference dev`   | `pnpm -C playgrounds/h3-conference start`                                            |
+| [Editor](h3-editor/src/app.ts)             | `pnpm -C playgrounds/h3-editor dev`       | `pnpm -C playgrounds/h3-editor start`                                                |
+| [Nitro sales](nitro-sales/nitro.config.ts) | `pnpm -C playgrounds/nitro-sales dev`     | `pnpm -C playgrounds/nitro-sales build` then `pnpm -C playgrounds/nitro-sales start` |
 
-`dev` watches the app and reads its optional `.env` file. `start` reads the deployment environment. Both use `serve(app)`. Set `HOST` and `PORT` as needed. On Node, the default is port `3000` on all interfaces. Set `HOST=127.0.0.1` for local-only access.
+For the three h3 apps, `dev` watches the app and reads its optional `.env` file. `start` reads the deployment environment. Both use `serve(app)`. Set `HOST` and `PORT` as needed. On Node, the default is port `3000` on all interfaces. Set `HOST=127.0.0.1` for local-only access.
 
 The MCP endpoint checks a supplied `Origin` against the request URL. In deployment, serve over HTTPS and restrict accepted hosts. If a proxy terminates TLS, set `trustProxy` in `serve()` to the addresses of trusted proxies that overwrite forwarded headers. This lets h3 see the public protocol and host.
 
@@ -23,6 +24,27 @@ Replace [the program](h3-conference/data/program.json) with the conference title
 [The program server](h3-conference/src/program.ts) exposes `program.search`, the `program.recommend` prompt and resources for browsing tracks. `GET /schedule?track=web` calls the same search tool natively. [The agenda tool](h3-conference/src/agenda.ts) takes talk IDs and returns a chronological itinerary. If talks overlap, it uses `inputRequired()` to ask which talk to keep in each time slot. The client retries with the user's choices. Clients without form support get a list of conflicts so they can revise the selection.
 
 Clients that support [Skills](https://modelcontextprotocol.io/extensions/skills/overview) can load `plan-my-day` from `skill://plan-my-day/SKILL.md`. It guides the client through finding talks, resolving conflicts and presenting the itinerary. The tools also work without the skill.
+
+## Nitro sales
+
+The [sales tool](nitro-sales/server/mcp/tools/best-month.ts) queues a report in SQLite and returns a task ID. Every five seconds, a [scheduled Nitro task](nitro-sales/server/tasks/sales.ts) takes the oldest queued report and reads [the order ledger](nitro-sales/data/orders.ndjson) line by line. The [MCP Tasks plugin](nitro-sales/server/mcp/plugins/reports.ts) serves the saved results. Polling doesn't run the job.
+
+1. Connect to `/mcp` with a client that supports [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview). Include `extensions: { "io.modelcontextprotocol/tasks": {} }` in the client capabilities of every request. Include `elicitation: { form: {} }` to let the tool ask for a currency.
+2. Call `sales.bestMonth` with `{ "year": 2026 }`. Save the `taskId` from the `working` response. Poll `tasks/get` with `{ "taskId": "<id>" }` at `pollIntervalMs`. For all `tasks/*` requests, set the `Mcp-Name` header to the task ID.
+3. The sample ledger contains two currencies. When the status becomes `input_required`, send `tasks/update` with the user's choice:
+
+```json
+{
+  "taskId": "<id>",
+  "inputResponses": { "sales": { "action": "accept", "content": { "currency": "EUR" } } }
+}
+```
+
+The next `tasks/get` returns `completed`. February leads with 12,700 euro cents from two orders. Without form support, call the tool with `{ "year": 2026, "currency": "USD" }` to get January's result directly from the task. Use `tasks/cancel` with the ID to cancel an unfinished report. A running scan may finish reading, but can't overwrite a cancellation.
+
+Run one Node server. Deploy `.output/` and `data/` together and start `node .output/server/index.mjs` from their parent directory. Mount `.data/` on writable persistent storage. The next scheduled run retries interrupted scans. Reports waiting for input retain their totals across restarts. IDs expire 24 hours after creation.
+
+Anyone who can reach the endpoint can request a report. A task ID grants access to that report, so keep IDs and `Mcp-Name` headers out of logs. Use the sample data on a trusted network. Before connecting private data, authenticate callers and check ownership on every task operation.
 
 ## Editor
 

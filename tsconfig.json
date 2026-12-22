@@ -19,12 +19,18 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "playgrounds/*/src/**/*.ts", "*.ts"],
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "playgrounds/*/src/**/*.ts",
+    "playgrounds/*/nitro.config.ts",
+    "playgrounds/*/server/**/*.ts",
+    "*.ts"
+  ],
   "exclude": [
     "node_modules",
     "dist",
     "src/nuxt/runtime/app",
-    "test/nitro/fixtures/app",
     "test/nitro/.tmp",
     "test/nuxt/fixtures/app",
     "test/nuxt/fixtures/defaults",

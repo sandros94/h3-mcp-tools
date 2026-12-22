@@ -38,7 +38,7 @@ export interface MCPResourceDefinition<Key extends string = string> extends Pick
   "title" | "description" | "icons" | "_meta"
 > {
   readonly name: string;
-  /** Replace the filename with a URI or a template such as `issues?id={id}`. Explicit registration keys take precedence. */
+  /** Replace the Nitro filename with a URI or a template such as `issues?id={id}`. Explicit registration keys take precedence. */
   readonly uri?: string;
   readonly baseURI?: string;
   readonly mimeType?: string;
