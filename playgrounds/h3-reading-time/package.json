@@ -1,0 +1,14 @@
+{
+  "name": "playground-h3-reading-time",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/app.ts",
+    "start": "node src/app.ts"
+  },
+  "dependencies": {
+    "h3": "^2.1.2",
+    "h3-mcp-tools": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

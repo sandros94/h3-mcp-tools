@@ -1,0 +1,13 @@
+{
+  "name": "fixture-nuxt-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "h3-mcp-tools": "workspace:*",
+    "h3-route-tools": "^0.4.1",
+    "nitro": "3.0.26122300",
+    "nuxt": "5.0.0-alpha.1",
+    "vue": "^3.5.46",
+    "vue-router": "^5.5.1"
+  }
+}

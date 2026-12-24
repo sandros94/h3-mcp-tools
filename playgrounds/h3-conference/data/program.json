@@ -1,0 +1,40 @@
+{
+  "title": "Open Web Day",
+  "talks": [
+    {
+      "id": "streams",
+      "title": "Streaming a large upload",
+      "track": "web",
+      "room": "Hall A",
+      "start": "09:00"
+    },
+    {
+      "id": "sqlite",
+      "title": "SQLite at the edge",
+      "track": "data",
+      "room": "Hall B",
+      "start": "09:00"
+    },
+    {
+      "id": "indexes",
+      "title": "Reading a query plan",
+      "track": "data",
+      "room": "Hall A",
+      "start": "10:00"
+    },
+    {
+      "id": "sockets",
+      "title": "Multiplayer over WebSockets",
+      "track": "web",
+      "room": "Hall B",
+      "start": "10:00"
+    },
+    {
+      "id": "offline",
+      "title": "Offline-first forms",
+      "track": "web",
+      "room": "Hall A",
+      "start": "11:00"
+    }
+  ]
+}

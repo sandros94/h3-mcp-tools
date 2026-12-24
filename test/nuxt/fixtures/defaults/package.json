@@ -1,0 +1,10 @@
+{
+  "name": "fixture-nuxt-defaults",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "h3-mcp-tools": "workspace:*",
+    "nitro": "3.0.26122300",
+    "nuxt": "4.7.1"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "playground-h3-conference",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/app.ts",
+    "start": "node src/app.ts"
+  },
+  "dependencies": {
+    "@valibot/to-json-schema": "^1.8.0",
+    "h3": "^2.1.2",
+    "h3-mcp-tools": "workspace:*",
+    "valibot": "^1.5.0"
+  }
+}

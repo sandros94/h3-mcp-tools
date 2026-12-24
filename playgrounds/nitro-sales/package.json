@@ -1,0 +1,22 @@
+{
+  "name": "playground-nitro-sales",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#server/*": "./server/*"
+  },
+  "scripts": {
+    "dev": "nitro dev",
+    "build": "nitro build",
+    "start": "node .output/server/index.mjs"
+  },
+  "dependencies": {
+    "db0": "^0.4.2",
+    "h3-mcp-tools": "workspace:*",
+    "nitro": "3.0.26122300",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "rolldown": "1.5.1"
+  }
+}
