@@ -2,7 +2,7 @@ import type { Nitro, NitroModule } from "nitro/types";
 import { join } from "pathe";
 import { escapePath, glob } from "tinyglobby";
 
-import { resolveOptions } from "./options.ts";
+import { ENDPOINT_ID, resolveOptions } from "./options.ts";
 import type { MCPNitroOptions } from "./options.ts";
 
 export { defineMCPConfig } from "./config.ts";
@@ -38,9 +38,8 @@ const mcp: NitroModule = {
     if (nitro.options.preset === "nitro-prerender") return;
 
     const options = resolveOptions(nitro.options.mcp);
-    const handler = "#h3-mcp-tools/endpoint";
-    nitro.options.virtual[handler] = () => renderEndpoint(nitro, options);
-    nitro.options.handlers.push({ handler, route: options.route, lazy: true });
+    nitro.options.virtual[ENDPOINT_ID] = () => renderEndpoint(nitro, options);
+    nitro.options.handlers.push({ handler: ENDPOINT_ID, route: options.route, lazy: true });
 
     // Imported files already trigger rebuilds. Watch their directories for new registrations.
     if (nitro.options.dev) {

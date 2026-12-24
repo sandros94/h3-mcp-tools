@@ -22,10 +22,15 @@ export default defineBuildConfig({
   entries: [
     {
       type: "bundle",
-      input: ["./src/core/index.ts", "./src/core/exts.ts", "./src/nitro/index.ts"],
+      input: [
+        "./src/core/index.ts",
+        "./src/core/exts.ts",
+        "./src/nitro/index.ts",
+        "./src/nuxt/index.ts",
+      ],
       rolldown: {
         platform: "neutral",
-        external: [/^h3-mcp-tools(\/|$)/, /^nitro(\/|$)/, /^node:/],
+        external: [/^@nuxt\//, /^h3-mcp-tools(\/|$)/, /^nitro(\/|$)/, /^node:/],
       },
     },
   ],

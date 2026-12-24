@@ -24,12 +24,17 @@
     "./nitro": {
       "types": "./dist/nitro/index.d.mts",
       "import": "./dist/nitro/index.mjs"
+    },
+    "./nuxt": {
+      "types": "./dist/nuxt/index.d.mts",
+      "import": "./dist/nuxt/index.mjs"
     }
   },
   "scripts": {
     "build": "obuild",
     "stub": "obuild --stub",
-    "dev:prepare": "obuild --stub && pnpm simple-git-hooks",
+    "dev:prepare": "obuild --stub && pnpm simple-git-hooks && pnpm prepare:nuxt",
+    "prepare:nuxt": "pnpm --filter './test/nuxt/fixtures/*' exec nuxt prepare",
     "lint": "oxlint . && oxfmt --check .",
     "fmt": "oxlint --fix . && oxfmt .",
     "prepack": "pnpm build",
@@ -37,7 +42,7 @@
     "test:conformance": "node test/core/conformance/run.ts",
     "test:coverage": "vitest run --coverage",
     "test:runtimes": "pnpm build && node test/core/runtime/matrix.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && pnpm prepare:nuxt && tsc -b test/nuxt/fixtures/app test/nuxt/fixtures/defaults"
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
@@ -49,6 +54,9 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/conformance": "0.2.0",
+    "@nuxt/kit": "4.7.1",
+    "@nuxt/nitro-v3-server": "4.7.1",
+    "@nuxt/schema": "4.7.1",
     "@types/node": "^26",
     "@vitest/coverage-v8": "^5.1.2",
     "ajv": "8.20.0",
@@ -65,7 +73,13 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "@nuxt/kit": ">=4.7.0 || ^5.0.0-alpha.0",
     "h3": "^2.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@nuxt/kit": {
+      "optional": true
+    }
   },
   "resolutions": {
     "h3-mcp-tools": "link:."

@@ -3,6 +3,8 @@ import { isAbsolute, normalize } from "pathe";
 import type { MCPOptions } from "../core/mcp.ts";
 import { validateRequestPolicy } from "../core/request-policy.ts";
 
+export const ENDPOINT_ID = "#h3-mcp-tools/endpoint";
+
 const INLINE = [
   "serverInfo",
   "instructions",
