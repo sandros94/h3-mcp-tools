@@ -2,7 +2,7 @@
  * https://github.com/modelcontextprotocol/conformance/tree/v0.2.0/src/scenarios/server
  */
 import { randomUUID } from "node:crypto";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, on } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
@@ -87,9 +87,14 @@ export const fixture: MCPOptions = {
   subscriptions: {
     toolsListChanged: true,
     promptsListChanged: true,
-    async *listen({ signal }) {
-      const [change] = await once(changes, "change", { signal });
-      yield change;
+    listen({ signal }) {
+      const pending = on(changes, "change", { signal });
+      return (async function* () {
+        for await (const [change] of pending) {
+          yield change;
+          return;
+        }
+      })();
     },
   },
   tools: {

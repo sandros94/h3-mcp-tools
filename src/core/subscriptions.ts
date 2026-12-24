@@ -26,7 +26,11 @@ export interface MCPSubscriptions {
   readonly promptsListChanged?: boolean;
   readonly resourcesListChanged?: boolean;
   readonly resourceSubscriptions?: boolean;
-  readonly listen: (call: MCPSubscription, event: H3Event) => AsyncIterable<MCPChange>;
+  /** Authorize and register before returning the source. Iteration starts after acknowledgment. */
+  readonly listen: (
+    call: MCPSubscription,
+    event: H3Event,
+  ) => AsyncIterable<MCPChange> | Promise<AsyncIterable<MCPChange>>;
 }
 
 export function listenMethod(options: MCPSubscriptions): ReturnType<typeof rpc.method> {
@@ -52,7 +56,8 @@ export function listenMethod(options: MCPSubscriptions): ReturnType<typeof rpc.m
       }
 
       const _meta = { [prefix + "subscriptionId"]: id };
-      const changes = options.listen({ signal, notifications }, event);
+      const changes = await options.listen({ signal, notifications }, event);
+      signal.throwIfAborted();
       await channel.notify("notifications/subscriptions/acknowledged", { notifications, _meta });
       if (!signal.aborted) {
         for await (const change of changes) {

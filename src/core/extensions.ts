@@ -1,5 +1,6 @@
 import type { H3Event } from "h3";
 
+import { progressSequence } from "./progress.ts";
 import { decodeHeader, isObject, MCPProtocolError, object, rpc } from "./protocol.ts";
 import type { MCPResourceDefinition } from "./resource.ts";
 
@@ -106,7 +107,7 @@ export class Extensions {
           return definition.handler(
             {
               ...checked,
-              notify: call.channel.notify,
+              notify: requestNotifier(call),
               page: (items) => page(name, items, checked.params.cursor, pageSize),
             },
             event,
@@ -169,6 +170,30 @@ export function page<T>(key: string, entries: readonly T[], cursor: unknown, siz
   return {
     items: entries.slice(offset, end),
     nextCursor: end < entries.length ? btoa(`${key}:${end}`) : undefined,
+  };
+}
+
+const subscriptionNotifications = new Set([
+  "notifications/subscriptions/acknowledged",
+  "notifications/tools/list_changed",
+  "notifications/prompts/list_changed",
+  "notifications/resources/list_changed",
+  "notifications/resources/updated",
+  "notifications/tasks",
+]);
+
+function requestNotifier({ channel, protocol }: Call): MCPExtensionCall["notify"] {
+  const check = progressSequence();
+  return async (method, params) => {
+    if (subscriptionNotifications.has(method) || method.startsWith("notifications/tasks/"))
+      throw new TypeError(`Cannot send ${method} on a request stream`);
+    if (method === "notifications/progress") {
+      const { token } = protocol;
+      if (token === undefined || params.progressToken !== token)
+        throw new TypeError("Expected the progress token from the current request");
+      return channel.notify(method, { ...check(params), progressToken: token });
+    }
+    return channel.notify(method, params);
   };
 }
 

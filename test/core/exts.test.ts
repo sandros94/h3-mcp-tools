@@ -403,7 +403,7 @@ describe("extension factories", () => {
     const server = defineMCP({
       subscriptions: {
         async *listen() {
-          yield "toolsListChanged";
+          yield "toolsListChanged" as const;
         },
       },
     }).register(tasks({ get: () => undefined, update: () => false, cancel: () => false }));

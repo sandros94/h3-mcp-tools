@@ -3,6 +3,7 @@ import { checkSchema } from "h3-route-tools/internal";
 
 import { isContentBlock } from "./content.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
+import { progressSequence } from "./progress.ts";
 import type { MCPPromptCall, MCPPromptDefinition, MCPPromptMessage } from "./prompt.ts";
 import { isObject, MCPProtocolError } from "./protocol.ts";
 import type { MCPResourceCall } from "./resource.ts";
@@ -76,6 +77,7 @@ export async function executeTool(
   let input: unknown = args;
   if (schema.input) {
     const checked = await checkSchema(schema.input, args);
+    signal.throwIfAborted();
     if (checked.kind === "exception") throw checked.cause;
     if (checked.kind === "issues") return toolFailure("Invalid tool arguments");
     input = checked.value;
@@ -86,6 +88,7 @@ export async function executeTool(
   let result: unknown;
   try {
     result = await invoke(tool, { ...invocation.round, name, arguments: input, signal }, event);
+    signal.throwIfAborted();
     const interim = InputRequired.read(result, invocation.round);
     if (interim) return interim;
     if (MCPExtensionResult.isResult(result)) {
@@ -113,6 +116,7 @@ export async function executeTool(
   }
 
   const checked = await checkSchema(schema.output, explicit ? explicit.structuredContent : result);
+  signal.throwIfAborted();
   if (checked.kind === "exception") throw checked.cause;
   if (checked.kind === "issues")
     throw new TypeError(`Invalid output from tool ${name}`, { cause: checked.issues });
@@ -187,14 +191,11 @@ async function finishTool(
   { signal, onProgress }: Invocation,
 ): Promise<unknown> {
   let active = true;
-  let previous = -Infinity;
+  const check = progressSequence();
   async function progress(update: MCPProgress) {
     signal.throwIfAborted();
     if (!active) throw new Error("This tool call has completed");
-    if (!Number.isFinite(update.progress) || update.progress <= previous)
-      throw new RangeError("Progress must increase");
-    previous = update.progress;
-    await onProgress?.(update);
+    await onProgress?.(check(update));
   }
   try {
     const result = await MCPToolWork.run(work, onProgress ? progress : undefined);

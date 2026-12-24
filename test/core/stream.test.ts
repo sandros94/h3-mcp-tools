@@ -1,10 +1,13 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
   defineMCP,
   defineTool,
   inputRequired,
+  MCPRequestError,
   MCPToolError,
+  type MCPToolWork,
   withProgress,
 } from "../../src/core/index.ts";
 
@@ -47,7 +50,7 @@ async function frames(response: Response) {
 
 describe("defineMCP", () => {
   it("rejects unsafe progress tokens before dispatch and echoes string tokens exactly", async () => {
-    const handler = vi.fn(() =>
+    const handler = vi.fn<() => MCPToolWork<Promise<boolean>>>(() =>
       withProgress(async (report) => {
         await report?.({ progress: 1 });
         return true;
@@ -100,6 +103,85 @@ describe("defineMCP", () => {
     const invalid = await mcp.fetch(request("subscriptions/listen", {}));
     expect(await invalid.json()).toMatchObject({ error: { code: -32602 } });
   });
+
+  it("acknowledges after setup without waiting for the first change", async () => {
+    const entered = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const change = Promise.withResolvers<void>();
+    const server = defineMCP({
+      tools: { work: defineTool({ handler: () => true }) },
+      subscriptions: {
+        toolsListChanged: true,
+        async listen() {
+          entered.resolve();
+          await ready.promise;
+          return (async function* () {
+            await change.promise;
+            yield "toolsListChanged" as const;
+          })();
+        },
+      },
+    });
+    const response = server.fetch(
+      request("subscriptions/listen", { notifications: { toolsListChanged: true } }),
+    );
+    await entered.promise;
+    const state = await Promise.race([
+      Promise.resolve(response).then(() => "acknowledged"),
+      new Promise<string>((resolve) => setImmediate(resolve, "waiting")),
+    ]);
+    ready.resolve();
+    const reader = (await response).body!.getReader();
+    const first = await reader.read();
+    change.resolve();
+    expect(state).toBe("waiting");
+    expect(new TextDecoder().decode(first.value)).toContain(
+      "notifications/subscriptions/acknowledged",
+    );
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+      "notifications/tools/list_changed",
+    );
+    await reader.cancel();
+  });
+
+  it("returns setup failures before committing the subscription stream", async () => {
+    const server = defineMCP({
+      tools: { work: defineTool({ handler: () => true }) },
+      subscriptions: {
+        toolsListChanged: true,
+        async listen() {
+          throw new MCPRequestError(403, "Forbidden", { status: 403 });
+        },
+      },
+    });
+    const response = await server.fetch(
+      request("subscriptions/listen", { notifications: { toolsListChanged: true } }),
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 403 } });
+  });
+
+  it.each(["input", "output"] as const)(
+    "honors native cancellation during %s validation",
+    async (direction) => {
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<boolean>();
+      const controller = new AbortController();
+      const schema = z.object({}).refine(() => {
+        entered.resolve();
+        return release.promise;
+      });
+      const work = defineTool({ validate: { [direction]: schema }, handler: () => ({}) });
+      const server = defineMCP({ tools: { work } });
+
+      const result = server.callTool("work", {}, { signal: controller.signal });
+      await entered.promise;
+      controller.abort();
+      release.resolve(direction === "output");
+
+      await expect(result).rejects.toBe(controller.signal.reason);
+    },
+  );
 
   it("keeps progress opt-in and cancels work on premature response closure", async () => {
     const pending = Promise.withResolvers<void>();
@@ -183,6 +265,29 @@ describe("withProgress", () => {
       isError: true,
       content: [{ text: "Try again" }],
     });
+  });
+
+  it("sends only declared progress fields and rejects non-finite totals before streaming", async () => {
+    class Update {
+      internal = "private";
+      get progress() {
+        return 1;
+      }
+      total = 2;
+    }
+    const update = new Update();
+    const work = defineTool({ handler: () => withProgress(async (report) => report?.(update)) });
+    const server = defineMCP({ tools: { work } });
+    const run = () => server.fetch(request("tools/call", { name: "work" }, 0));
+
+    const [frame] = await frames(await run());
+    expect(frame).toEqual({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken: 0, progress: 1, total: 2 },
+    });
+    update.total = Infinity;
+    expect(await (await run()).json()).toMatchObject({ error: { code: -32603 } });
   });
 
   it("rejects repeated progress values", async () => {

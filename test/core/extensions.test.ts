@@ -225,6 +225,45 @@ describe("protocol plugins", () => {
     expect(await stream.text()).toMatch(/notifications\/builds\/changed.*complete/s);
   });
 
+  it("checks progress tokens and ordering before forwarding extension notifications", async () => {
+    const server = defineMCP().extension(id, {
+      methods: {
+        "builds/run": {
+          async handler({ notify, params }) {
+            const update = () =>
+              notify("notifications/progress", { progressToken: 0, progress: 1 });
+            if (params.change)
+              await notify("notifications/resources/updated", { uri: "repo://private/guide" });
+            await update();
+            await update();
+            return { resultType: "complete" };
+          },
+        },
+      },
+    });
+    const run = (progressToken?: number, change = false) =>
+      server.request(
+        "/",
+        post("builds/run", {
+          change,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            progressToken,
+          },
+        }),
+      );
+    for (const response of [await run(), await run(1), await run(0, true)]) {
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toMatchObject({ error: { code: -32603 } });
+    }
+    const stream = await run(0);
+    expect(stream.headers.get("x-accel-buffering")).toBe("no");
+    const frames = await stream.text();
+    expect(frames.match(/notifications\/progress/g)).toHaveLength(1);
+    expect(frames).toContain('"code":-32603');
+  });
+
   it("propagates reader cancellation to the extension handler", async () => {
     const stopped = Promise.withResolvers<void>();
     const server = defineMCP().extension(id, {
