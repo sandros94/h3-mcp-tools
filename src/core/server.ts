@@ -162,6 +162,11 @@ export function createServerEndpoint(
       if (tool) checkMirrors(tool.operation.schema.mirrors, object(args), event.req.headers);
     } else extensions.checkName(call, event.req.headers);
     const result = checkedResult(await next());
+    if (
+      extensions.methods.has(call.method) &&
+      (result.resultType === "task" || result.resultType === "input_required")
+    )
+      throw new TypeError(`Unexpected ${result.resultType} result for ${call.method}`);
     return serverInfo
       ? { ...result, _meta: { ...result._meta, [prefix + "serverInfo"]: serverInfo } }
       : result;

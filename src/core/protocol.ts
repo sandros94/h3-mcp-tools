@@ -104,7 +104,7 @@ export const rpc = defineProtocol({
     if (
       token !== undefined &&
       typeof token !== "string" &&
-      !(typeof token === "number" && Number.isInteger(token))
+      !(typeof token === "number" && Number.isSafeInteger(token))
     )
       throw new MCPProtocolError("params");
     return { protocol: { capabilities, token, meta } };

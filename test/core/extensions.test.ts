@@ -32,6 +32,18 @@ function post(
 }
 
 describe("protocol plugins", () => {
+  it("rejects intermediate and task creation results on extension methods", async () => {
+    for (const resultType of ["input_required", "task"]) {
+      const server = defineMCP().extension(id, {
+        methods: {
+          "builds/get": { handler: () => ({ resultType, requestState: "pending" }) },
+        },
+      });
+      const response = await server.request("/", post("builds/get"));
+      expect(await response.json()).toMatchObject({ error: { code: -32603 } });
+    }
+  });
+
   it("publishes only installed settings, dispatches methods and checks mirrors before plugins", async () => {
     const seen: string[] = [];
     const builds = defineMCPPlugin((host, { queue }: { queue: string }) =>

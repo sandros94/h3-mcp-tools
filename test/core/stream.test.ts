@@ -11,7 +11,7 @@ import {
 const version = "2026-07-28";
 const prefix = "io.modelcontextprotocol/";
 const subscription = { [prefix + "subscriptionId"]: 0 };
-function request(method: string, params: Record<string, unknown>, token?: number) {
+function request(method: string, params: Record<string, unknown>, token?: string | number) {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     "accept": "application/json, text/event-stream",
@@ -46,6 +46,25 @@ async function frames(response: Response) {
 }
 
 describe("defineMCP", () => {
+  it("rejects unsafe progress tokens before dispatch and echoes string tokens exactly", async () => {
+    const handler = vi.fn(() =>
+      withProgress(async (report) => {
+        await report?.({ progress: 1 });
+        return true;
+      }),
+    );
+    const server = defineMCP().tool("work", defineTool({ handler }));
+    const call = (token: string | number) =>
+      server.fetch(request("tools/call", { name: "work" }, token));
+    const unsafe = await call(Number.MAX_SAFE_INTEGER + 1);
+    expect(await unsafe.json()).toMatchObject({ error: { code: -32602 } });
+    expect(handler).not.toHaveBeenCalled();
+    const token = "9007199254740993";
+    expect((await frames(await call(token)))[0]).toMatchObject({
+      params: { progressToken: token },
+    });
+  });
+
   it("acknowledges the supported subset first, filters changes and closes with the same ID", async () => {
     const mcp = defineMCP({
       tools: { work: defineTool({ handler: () => true }) },
