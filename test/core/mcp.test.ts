@@ -39,6 +39,82 @@ function post(
 const params = { name: "lookup", arguments: { id: "007" } };
 const mirrors = { "mcp-name": "lookup", "mcp-param-issue": "007" };
 
+describe("HTTP request policy", () => {
+  const url = "https://server.example";
+  const client = "https://client.example";
+  const discover = (origin?: string) =>
+    post("server/discover", {}, origin === undefined ? {} : { origin });
+
+  it("accepts missing Origin but never derives browser trust from the request URL", async () => {
+    const server = defineMCP();
+    expect((await server.request(url, discover())).status).toBe(200);
+    for (const origin of [url, client, "null", ""]) {
+      const response = await server.request(url, discover(origin));
+      expect(response.status).toBe(403);
+      expect(response.headers.get("vary")).toMatch(/origin/i);
+    }
+  });
+
+  it("checks the destination and Origin independently before reading the body or invoking middleware", async () => {
+    const seen = vi.fn<() => void>();
+    const server = defineMCP({
+      allowedHosts: ["server.example", "localhost:8080", "[::1]:8080"],
+      origin: { allow: [url, client], allowMissing: false },
+    }).useProtocol(() => {
+      seen();
+    });
+    for (const target of [
+      "https://other.example",
+      "https://server.example:8080",
+      "http://localhost",
+    ]) {
+      const req = new Request(target, discover(client));
+      req.headers.set("x-forwarded-host", "server.example");
+      expect((await server.fetch(req)).status).toBe(403);
+      expect(req.bodyUsed).toBe(false);
+    }
+    expect((await server.request(url, discover())).status).toBe(403);
+    for (const origin of [`${client}/other`, `${client}.other`, `${client}, ${url}`, "null"]) {
+      expect((await server.request(url, discover(origin))).status).toBe(403);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    for (const target of [url, "http://localhost:8080", "http://[::1]:8080"]) {
+      const response = await server.request(target, discover(client));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("vary")).toMatch(/origin/i);
+    }
+    expect((await server.request(url, discover(url))).status).toBe(200);
+    expect(seen).toHaveBeenCalledTimes(4);
+  });
+
+  it("disables only the Origin check and treats an empty host list as deny all", async () => {
+    const server = defineMCP({ allowedHosts: ["server.example"], origin: false });
+    expect((await server.request(url, discover(client))).status).toBe(200);
+    expect((await server.request(client, discover(client))).status).toBe(403);
+    expect((await defineMCP({ allowedHosts: [] }).request(url, discover())).status).toBe(403);
+  });
+
+  it("checks additional browser origins only after an allowlist miss", async () => {
+    const validate = vi.fn<(origin: string) => boolean>((origin) => origin === client);
+    const server = defineMCP({ origin: { allow: [url], validate } });
+    expect((await server.request(url, discover(url))).status).toBe(200);
+    expect((await server.request(url, discover())).status).toBe(200);
+    expect(validate).not.toHaveBeenCalled();
+    expect((await server.request(url, discover(client))).status).toBe(200);
+    expect((await server.request(url, discover("https://other.example"))).status).toBe(403);
+    expect(validate).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects invalid deployment settings on freeze", () => {
+    for (const host of ["", "*", url, "user@server.example", "server.example/path"]) {
+      expect(() => defineMCP({ allowedHosts: [host] }).freeze()).toThrow(/allowedHosts/);
+    }
+    for (const origin of ["*", client + "/path", "https://user@client.example", "file:///tmp"]) {
+      expect(() => defineMCP({ origin: { allow: [origin] } }).freeze()).toThrow(/origin.allow/);
+    }
+  });
+});
+
 describe("defineMCP", () => {
   it("infers inline calls from the tool input and prompt descriptors", async () => {
     const validate = { input: z.object({ id: z.string().transform(Number) }) };

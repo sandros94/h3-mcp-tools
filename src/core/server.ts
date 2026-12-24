@@ -1,3 +1,4 @@
+import { HTTPError } from "h3";
 import type { EventHandlerWithFetch, H3Event } from "h3";
 import type { JSONRPCOptions } from "h3-route-tools/json-rpc";
 import type { ProtocolFailure } from "h3-route-tools/json-rpc/internal";
@@ -7,12 +8,13 @@ import type { Catalog } from "./catalog.ts";
 import { checkedResult, page } from "./extensions.ts";
 import type { Extensions } from "./extensions.ts";
 import { MCPProtocolError, object, prefix, rpc, text, version } from "./protocol.ts";
+import { validateRequestPolicy, validOrigin } from "./request-policy.ts";
 import { readRound } from "./round.ts";
 import { listenMethod } from "./subscriptions.ts";
 import type { MCPSubscriptions } from "./subscriptions.ts";
 import { checkMirrors } from "./tool-schema.ts";
 
-/** Information returned by discovery and the metadata of completed responses. */
+/** HTTP request policy, discovery, subscriptions and diagnostics for the endpoint owner. */
 export interface MCPServerOptions {
   readonly serverInfo?: {
     readonly name: string;
@@ -24,7 +26,19 @@ export interface MCPServerOptions {
   readonly instructions?: string;
   readonly pageSize?: number;
   readonly subscriptions?: MCPSubscriptions;
-  readonly allowedOrigins?: JSONRPCOptions["allowedOrigins"];
+  /** Exact URL hosts, including non-default ports. Omit when the deployment already restricts hosts. */
+  readonly allowedHosts?: readonly string[];
+  /** Supplied origins need explicit permission. Set false only behind equivalent origin validation. */
+  readonly origin?:
+    | false
+    | {
+        /** Serialized HTTP(S) origins without a trailing slash. Empty by default. */
+        readonly allow?: readonly string[];
+        /** Accept clients that send no Origin header. Defaults to true. */
+        readonly allowMissing?: boolean;
+        /** Accept additional serialized HTTP(S) origins not in the list. */
+        readonly validate?: (origin: string) => boolean;
+      };
   readonly onError?: (failure: ProtocolFailure, event: H3Event) => void | Promise<void>;
 }
 
@@ -37,14 +51,7 @@ export function createServerEndpoint(
   extensions: Extensions,
 ): EventHandlerWithFetch {
   const { tools, prompts, scopes, resources, templates } = catalog;
-  const {
-    instructions,
-    serverInfo,
-    allowedOrigins,
-    onError,
-    pageSize = 100,
-    subscriptions,
-  } = options;
+  const { instructions, serverInfo, onError, pageSize = 100, subscriptions } = options;
   const complete = { resultType: "complete" } as const;
   const completions = [...prompts.values(), ...templates.values()].some(
     (entry) => entry.operation.complete,
@@ -146,7 +153,7 @@ export function createServerEndpoint(
   const middleware = extensions.install(methods, pageSize);
   return rpc.endpoint(
     { methods, middleware: [dispatch, ...middleware], onError },
-    { allowedOrigins },
+    requestPolicy(options),
   );
 
   // Check routing headers before a plugin can act on the target. Attach server metadata once,
@@ -171,6 +178,35 @@ export function createServerEndpoint(
       ? { ...result, _meta: { ...result._meta, [prefix + "serverInfo"]: serverInfo } }
       : result;
   }
+}
+
+// The transport checks supplied origins. Its h3 middleware runs first, even without that header.
+function requestPolicy(
+  options: MCPServerOptions,
+): Pick<JSONRPCOptions, "allowedOrigins" | "middleware"> {
+  validateRequestPolicy(options);
+  const { allowedHosts, origin = {} } = options;
+  const hosts = allowedHosts && new Set(allowedHosts);
+  const { allow, allowMissing = true, validate } = origin === false ? {} : origin;
+  const origins = new Set(allow);
+  return {
+    allowedOrigins:
+      origin === false
+        ? "*"
+        : (value) =>
+            origins.has(value) ||
+            (validate !== undefined && validOrigin(value) && validate(value) === true),
+    middleware: [
+      (event) => {
+        if (hosts && !hosts.has(event.url.host)) throw HTTPError.status(403, "Host not allowed");
+        if (origin === false) return;
+        event.res.headers.append("vary", "Origin");
+        event.res.errHeaders.append("vary", "Origin");
+        if (!allowMissing && !event.req.headers.has("origin"))
+          throw HTTPError.status(403, "Origin required");
+      },
+    ],
+  };
 }
 
 function completionMethod({ prompts, templates }: Catalog): Method {

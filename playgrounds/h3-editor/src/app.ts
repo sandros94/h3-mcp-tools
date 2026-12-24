@@ -52,7 +52,7 @@ export async function createEditor(env: NodeJS.ProcessEnv): Promise<H3> {
     sessionPassword: SESSION_PASSWORD,
   });
   const access = createAccess(app, { ...client, publicKey });
-  const mcp = defineMCP()
+  const mcp = defineMCP({ origin: { allow: [issuer] } })
     .register(access.plugin)
     .tool("whoami", defineTool({ handler: (_call, event) => access.user(event) ?? "guest" }))
     .register(

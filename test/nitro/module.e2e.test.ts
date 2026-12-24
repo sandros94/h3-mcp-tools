@@ -62,9 +62,15 @@ describe("h3-mcp-tools/nitro", () => {
     // @ts-expect-error Plugins run in the server, not in the build.
     nitro.options.mcp = { plugins: [() => {}] };
     expect(() => mcp.setup(nitro)).toThrow(/mcp\/index\.ts.*mcp\.plugins/);
-    // @ts-expect-error Only strings can cross the build boundary as origins.
-    nitro.options.mcp = { allowedOrigins: [/example/] };
-    expect(() => mcp.setup(nitro)).toThrow(/allowedOrigins.*mcp\/index\.ts/);
+    // @ts-expect-error Origin predicates need the runtime configuration.
+    nitro.options.mcp = { origin: { validate: () => true } };
+    expect(() => mcp.setup(nitro)).toThrow(/origin.validate.*mcp\/index\.ts/);
+    // @ts-expect-error A function would disappear when Nitro serializes the options.
+    nitro.options.mcp = { origin: { allowMissing: () => false } };
+    expect(() => mcp.setup(nitro)).toThrow(/origin.allowMissing/);
+    // @ts-expect-error Only strings are valid hosts.
+    nitro.options.mcp = { allowedHosts: [/localhost/] };
+    expect(() => mcp.setup(nitro)).toThrow(/allowedHosts/);
   });
 
   it("uses inline options and a custom directory across server roots without an index", async ({
@@ -85,7 +91,8 @@ describe("h3-mcp-tools/nitro", () => {
         dir: "ai/context",
         base: "tracker",
         serverInfo: { name: "inline", version: "2" },
-        allowedOrigins: ["https://client.example"],
+        allowedHosts: ["localhost"],
+        origin: { allow: ["https://client.example"] },
       },
     });
     onTestFinished(() => nitro.close());
@@ -94,6 +101,9 @@ describe("h3-mcp-tools/nitro", () => {
     const preview = await startPreview({ rootDir: dir, outputDir: nitro.options.output.dir });
     onTestFinished(() => preview.close());
 
+    expect(
+      (await preview.fetch(post("server/discover", {}, { origin: "http://localhost" }))).status,
+    ).toBe(403);
     const discover = await preview.fetch(
       post("server/discover", {}, { origin: "https://client.example" }),
     );

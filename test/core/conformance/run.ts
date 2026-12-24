@@ -16,9 +16,9 @@ await once(server, "listening");
 const address = server.address();
 if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
 
-// A client can supply matching Host and Origin headers. Trust only the bound origin.
-const origin = `http://${address.address}:${address.port}`;
-const handler = defineMCPHandler({ ...fixture, allowedOrigins: origin });
+const host = `${address.address}:${address.port}`;
+const origin = `http://${host}`;
+const handler = defineMCPHandler({ ...fixture, allowedHosts: [host], origin: { allow: [origin] } });
 server.on("request", toNodeHandler(new H3().all("/mcp", handler)));
 
 const cli = new URL(

@@ -11,7 +11,7 @@ Each app serves stateless MCP `2026-07-28` at `/mcp`. From the workspace root, r
 
 For the three h3 apps, `dev` watches the app and reads its optional `.env` file. `start` reads the deployment environment. Both use `serve(app)`. Set `HOST` and `PORT` as needed. On Node, the default is port `3000` on all interfaces. Set `HOST=127.0.0.1` for local-only access.
 
-The MCP endpoint checks a supplied `Origin` against the request URL. In deployment, serve over HTTPS and restrict accepted hosts. If a proxy terminates TLS, set `trustProxy` in `serve()` to the addresses of trusted proxies that overwrite forwarded headers. This lets h3 see the public protocol and host.
+The MCP endpoint accepts clients without an `Origin` header. It rejects supplied origins by default. The editor explicitly allows its configured browser origin. In deployment, serve over HTTPS and restrict accepted hosts. The apps do not trust forwarded headers by default. For the h3 apps behind a TLS-terminating proxy, set `trustProxy` in `serve(app, options)` to the addresses of trusted proxies that overwrite forwarded headers. This lets h3 see the public protocol and host.
 
 ## Reading time
 

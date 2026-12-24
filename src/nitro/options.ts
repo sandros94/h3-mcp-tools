@@ -1,8 +1,16 @@
 import { isAbsolute, normalize } from "pathe";
 
 import type { MCPOptions } from "../core/mcp.ts";
+import { validateRequestPolicy } from "../core/request-policy.ts";
 
-const INLINE = ["serverInfo", "instructions", "pageSize", "base", "resourceBaseURI"] as const;
+const INLINE = [
+  "serverInfo",
+  "instructions",
+  "pageSize",
+  "base",
+  "resourceBaseURI",
+  "allowedHosts",
+] as const;
 
 /** Static defaults for one MCP server. Put executable options in the server's `index.ts`. */
 export interface MCPNitroOptions extends Pick<MCPOptions, (typeof INLINE)[number]> {
@@ -10,8 +18,8 @@ export interface MCPNitroOptions extends Pick<MCPOptions, (typeof INLINE)[number
   readonly route?: `/${string}`;
   /** Directory relative to each Nitro server scan directory. Defaults to `mcp`. */
   readonly dir?: string;
-  /** Use `defineMCPConfig` for regular expressions or a predicate. */
-  readonly allowedOrigins?: string | string[];
+  /** Put an origin predicate in `defineMCPConfig` instead. */
+  readonly origin?: false | Omit<Exclude<MCPOptions["origin"], false | undefined>, "validate">;
 }
 
 export function resolveOptions(options: MCPNitroOptions = {}) {
@@ -29,18 +37,17 @@ export function resolveOptions(options: MCPNitroOptions = {}) {
   }
 
   for (const key of Object.keys(inline)) {
-    if (key !== "allowedOrigins" && !INLINE.some((name) => name === key)) {
+    if (key !== "origin" && !INLINE.some((name) => name === key)) {
       throw new TypeError(`Set ${key} in ${directory}/index.ts instead of mcp.${key}`);
     }
   }
 
-  const origins = inline.allowedOrigins;
-  if (
-    origins !== undefined &&
-    typeof origins !== "string" &&
-    !(Array.isArray(origins) && origins.every((origin) => typeof origin === "string"))
-  ) {
-    throw new TypeError(`Set non-string allowedOrigins in ${directory}/index.ts`);
+  validateRequestPolicy(inline);
+  if (inline.origin) {
+    for (const key of Object.keys(inline.origin)) {
+      if (key !== "allow" && key !== "allowMissing")
+        throw new TypeError(`Set origin.${key} in ${directory}/index.ts`);
+    }
   }
 
   return { route, dir: directory.replace(/\/$/, ""), inline };
