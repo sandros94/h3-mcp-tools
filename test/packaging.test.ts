@@ -1,9 +1,18 @@
+import { extensionResult, withProgress } from "h3-mcp-tools";
+import type { MCPExtensionResult, MCPToolWork } from "h3-mcp-tools";
 import { resolve } from "pathe";
 import { rolldown } from "rolldown";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 // Resolve the package's own exports just as a downstream ESM consumer would.
 describe("extension exports", () => {
+  it("preserves deferred result types in the published declarations", () => {
+    const work = withProgress(() => 42);
+    const job = extensionResult("com.example/jobs", () => ({ resultType: "job" }));
+    expectTypeOf(work).not.toExtend<MCPToolWork<string>>();
+    expectTypeOf(job).not.toExtend<MCPExtensionResult<{ resultType: "task" }>>();
+  });
+
   it.each(["core", "skills", "tasks"])(
     "keeps only the selected factories in a %s bundle",
     async (entry) => {

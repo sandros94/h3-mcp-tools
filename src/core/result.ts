@@ -114,8 +114,12 @@ export function toToolResult(result: ToolOutcome): MCPToolResult {
   return result;
 }
 
+// Emitted declarations erase the type of #run. Keep its payload in the instance type.
+declare const payload: unique symbol;
+
 /** A negotiated alternative to the tool's normal result, created only by extensionResult(). */
 export class MCPExtensionResult<T extends MCPProtocolResult> {
+  declare readonly [payload]: T;
   readonly #run: () => T | Promise<T>;
   readonly id: string;
   constructor(id: string, run: () => T | Promise<T>) {
@@ -164,6 +168,7 @@ export type MCPReportProgress = (update: MCPProgress) => Promise<void>;
 
 /** Final tool work selected by the handler and middleware, not an intermediate input request. */
 export class MCPToolWork<T> {
+  declare readonly [payload]: T;
   readonly #run: (progress: MCPReportProgress | undefined) => T;
 
   constructor(run: (progress: MCPReportProgress | undefined) => T) {

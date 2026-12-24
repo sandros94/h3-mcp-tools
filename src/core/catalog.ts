@@ -73,13 +73,13 @@ export type ToolRegistration = Pick<
   MCPToolDefinition,
   "title" | "description" | "icons" | "annotations" | "_meta"
 > &
-  Executable<never> & { validate?: MCPToolValidate };
+  Executable<never> & { validate?: MCPToolValidate | undefined };
 export type PromptRegistration = Pick<
   MCPPromptDefinition,
   "title" | "description" | "icons" | "_meta"
 > &
   Executable<never> & {
-    arguments?: Readonly<Record<string, MCPPromptArgument>>;
+    arguments?: Readonly<Record<string, MCPPromptArgument>> | undefined;
     complete?: (call: never, event: H3Event) => MCPPromptCompletion | Promise<MCPPromptCompletion>;
   };
 
