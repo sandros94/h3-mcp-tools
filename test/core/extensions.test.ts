@@ -310,6 +310,25 @@ describe("protocol plugins", () => {
     expect(await response.json()).toMatchObject({ error: { code: -32602 } });
   });
 
+  it("does not start an extension after cancellation while protocol middleware is pending", async () => {
+    const controller = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const handler = vi.fn<() => { resultType: string }>(() => ({ resultType: "complete" }));
+    const server = defineMCP()
+      .extension(id, { methods: { "builds/get": { handler } } })
+      .useProtocol(() => {
+        entered.resolve();
+        return release.promise;
+      });
+    const response = server.request("/", { ...post("builds/get"), signal: controller.signal });
+    await entered.promise;
+    controller.abort();
+    release.resolve();
+    await response;
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("reserves task outcomes for the Tasks extension", async () => {
     const server = defineMCP()
       .extension(id, {})
