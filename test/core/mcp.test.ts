@@ -79,6 +79,27 @@ describe("defineMCP", () => {
     defineMCP().prompt("broken", { arguments: descriptors, handler: numeric });
   });
 
+  it("rejects non-ASCII method and version headers even when they match the body", async () => {
+    const server = defineMCP();
+    for (const [method, revision] of [
+      ["méthode", version],
+      ["server/discover", "révision"],
+    ] as const) {
+      const response = await server.request(
+        "/",
+        post(
+          method,
+          {
+            _meta: { ...metadata, [prefix + "protocolVersion"]: revision },
+          },
+          { "mcp-protocol-version": revision },
+        ),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ id: 0, error: { code: -32020 } });
+    }
+  });
+
   it("keeps explicit keys ahead of file names for tools and prompts", async () => {
     const lookup = defineTool({ name: "file.tool", handler: (call) => call.name });
     const summary = definePrompt({
@@ -277,6 +298,36 @@ describe("defineMCP", () => {
     );
     // @ts-expect-error The validation-only output still constrains the handler.
     defineTool({ validate: { output }, handler: () => 7 });
+  });
+
+  it("rejects unsafe numeric request IDs before dispatch and preserves string IDs", async () => {
+    const handler = vi.fn<() => string>(() => "done");
+    const server = defineMCP().tool("lookup", defineTool({ handler }));
+    const request = post("tools/call", { name: "lookup" }, { "mcp-name": "lookup" }, "placeholder");
+    // Inject raw tokens so the test client doesn't round them before the server sees them.
+    const call = (raw: string) =>
+      server.request("/", {
+        ...request,
+        body: request.body.replace('"placeholder"', raw),
+      });
+
+    for (const raw of [
+      "9007199254740992",
+      "9007199254740993",
+      "-9007199254740992",
+      "-9007199254740993",
+    ]) {
+      const reply = await (await call(raw)).json();
+      expect(reply).toMatchObject({ error: { code: -32600 } });
+      expect(reply).not.toHaveProperty("id");
+    }
+    expect(handler).not.toHaveBeenCalled();
+
+    for (const id of [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "9007199254740993"]) {
+      const reply = await (await call(JSON.stringify(id))).json();
+      expect(reply).toMatchObject({ id, result: { resultType: "complete" } });
+    }
+    expect(handler).toHaveBeenCalledTimes(3);
   });
 
   it("uses metadata, version and method errors without calling an application", async () => {

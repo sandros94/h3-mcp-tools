@@ -240,20 +240,33 @@ describe("protocol plugins", () => {
     await stopped.promise;
   });
 
-  it("passes through assigned MCP codes but rejects reserved JSON-RPC and retired codes", async () => {
+  it("enforces the assigned MCP codes, HTTP status and error data", async () => {
     const server = defineMCP().extension(id, {
       methods: {
         "builds/get": {
           handler() {
-            throw new MCPRequestError(-32023, "Not found");
+            throw new MCPRequestError(-32021, "Missing capability", {
+              data: { requiredCapabilities: { elicitation: { form: {} } } },
+            });
           },
         },
       },
     });
-    expect(await (await server.request("/", post("builds/get"))).json()).toMatchObject({
-      error: { code: -32023 },
+    const response = await server.request("/", post("builds/get"));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: -32021, data: { requiredCapabilities: { elicitation: { form: {} } } } },
     });
-    for (const code of [-32700, -32603, -32002, -32042, 1.5])
+    expect(new MCPRequestError(-32020, "Mismatch").status).toBe(400);
+    expect(
+      new MCPRequestError(-32022, "Unsupported", {
+        data: { requested: "other", supported: [version] },
+      }).status,
+    ).toBe(400);
+    expect(() => new MCPRequestError(-32020, "Mismatch", { status: 200 })).toThrow(/400/);
+    for (const code of [-32021, -32022])
+      expect(() => new MCPRequestError(code, "Missing data")).toThrow(/data/);
+    for (const code of [-32700, -32603, -32099, -32023, -32019, -32000, -32002, -32042, 1.5])
       expect(() => new MCPRequestError(code, "invalid")).toThrow(/MCP error code/);
   });
 
