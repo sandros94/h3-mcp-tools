@@ -2,7 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { convertSchema } from "h3-route-tools/openapi";
 import type { JSONSchemaDocument, SchemaDirection } from "h3-route-tools/openapi";
 
-import validSchema from "../../.cache/dialect.cjs";
+import validSchema from "../../.generated/dialect.mjs";
 import { decodeHeader, isObject, MCPProtocolError } from "./protocol.ts";
 import type { MCPSchemaDescriptor } from "./schema.ts";
 import type { MCPToolValidate } from "./tool.ts";

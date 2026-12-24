@@ -12,6 +12,7 @@ node_modules
 .eslintcache
 
 # Build output
+.generated
 dist
 dist-ssr
 *.tsbuildinfo

@@ -18,6 +18,7 @@
     "**/.nuxt/**",
     "**/.nitro/**",
     "**/.cache/**",
+    "**/.generated/**",
     "**/node_modules/**",
     "**/coverage/**",
     "**/playwright-report/**",
