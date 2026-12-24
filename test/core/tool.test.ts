@@ -4,7 +4,13 @@ import { checkSchema } from "h3-route-tools/internal";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 
-import { MCPToolError, defineTool } from "../../src/core/index.ts";
+import {
+  MCPToolError,
+  defineMCP,
+  defineMCPHandler,
+  defineTool,
+  extensionResult,
+} from "../../src/core/index.ts";
 import type { MCPToolCall } from "../../src/core/index.ts";
 
 const input = z.object({ id: z.string() }).transform(({ id }) => Number(id));
@@ -113,6 +119,56 @@ describe("defineTool", () => {
     defineTool({ validate: { input: z.string() }, handler });
     // @ts-expect-error MCP tool arguments cannot be an array.
     defineTool({ validate: { input: z.array(z.string()) }, handler });
+  });
+
+  it("constrains replacements to declared tool outcomes without widening inference", async () => {
+    const handler = (): number => 42;
+    const cached = defineTool({ handler, middleware: [() => 5] });
+    const server = defineMCP().tool("build", cached);
+    const result = await server.callTool("build", {});
+    if (result.resultType !== "complete") throw new Error("Expected tool success");
+    expectTypeOf(result.structuredContent).toEqualTypeOf<number | undefined>();
+    expect(result.structuredContent).toBe(5);
+
+    const wrong = () => ({ cached: true });
+    // @ts-expect-error The handler, not middleware, sets the inferred result.
+    defineTool({ handler, middleware: [wrong] });
+    defineTool({
+      handler,
+      // @ts-expect-error The tool didn't declare an extension outcome.
+      middleware: [() => extensionResult("com.example/jobs", () => ({ resultType: "job" }))],
+    });
+    // @ts-expect-error Direct registration checks the replacement too.
+    defineMCP().tool("broken", { handler, middleware: [wrong] });
+    // @ts-expect-error Constructor entries have the same contract.
+    defineMCP({ tools: { broken: { handler, middleware: [wrong] } } });
+    // @ts-expect-error An HTTP-only definition has the same contract.
+    defineMCPHandler({ tools: { broken: { handler, middleware: [wrong] } } });
+    // @ts-expect-error Direct registration checks the output schema's input.
+    defineMCP().tool("broken", { validate: { output: z.string() }, handler });
+  });
+
+  it("keeps extension outcomes distinct from broad schema inputs and ordinary data", async () => {
+    const job = () => extensionResult("com.example/jobs", () => ({ resultType: "job" }));
+    const validate = { output: z.coerce.number() };
+    // @ts-expect-error Unknown schema input does not declare a job outcome.
+    defineTool({ validate, handler: () => 42, middleware: [job] });
+    // @ts-expect-error Inline registrations must not mistake a job for schema input either.
+    defineMCP().tool("broken", { validate, handler: () => 42, middleware: [job] });
+    // @ts-expect-error The extension's id field does not make it an ordinary record.
+    defineTool({ handler: (): { id: string } => ({ id: "42" }), middleware: [job] });
+    const cached = defineTool({ validate, handler: job, middleware: [() => "42", job] });
+    const result = await defineMCP({ tools: { cached } }).callTool("cached", {});
+    expectTypeOf(result.resultType).toEqualTypeOf<"complete" | "input_required" | "job">();
+    expect(result).toMatchObject({ resultType: "complete", structuredContent: 42 });
+  });
+
+  it("contextually types next for inline registrations", async () => {
+    const server = defineMCP({
+      tools: { first: { handler: () => 1, middleware: [(_call, _event, next) => next()] } },
+    }).tool("second", { handler: () => 2, middleware: [(_call, _event, next) => next()] });
+    await expect(server.callTool("first", {})).resolves.toMatchObject({ structuredContent: 1 });
+    await expect(server.callTool("second", {})).resolves.toMatchObject({ structuredContent: 2 });
   });
 
   it("does not widen the schemas to fit a handler", () => {

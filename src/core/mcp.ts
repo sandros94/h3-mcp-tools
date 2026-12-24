@@ -25,21 +25,43 @@ import type { InputRequired, MCPInputRequired } from "./round.ts";
 import type { SchemaInput, SchemaOutput } from "./schema.ts";
 import { createServerEndpoint } from "./server.ts";
 import type { MCPServerOptions } from "./server.ts";
-import type { MCPToolDefinition, MCPToolError, MCPToolValidate } from "./tool.ts";
+import type { MCPToolError, MCPToolValidate, ToolContract } from "./tool.ts";
 
-type Tools = Record<string, ToolRegistration>;
-type Prompts = Record<string, PromptRegistration>;
+export type Tools = Record<string, ToolRegistration>;
+export type Prompts = Record<string, PromptRegistration>;
+type ToolSchemas<T extends Tools> = { [K in keyof T]: T[K]["validate"] };
+type PromptDescriptors<P extends Prompts> = { [K in keyof P]: P[K]["arguments"] };
+type ToolInput<V> = V extends MCPToolValidate ? V : undefined;
+type PromptInput<A> = A extends Readonly<Record<string, MCPPromptArgument>> ? A : undefined;
 
 /** Server options and named definitions accepted by `defineMCP` and `defineMCPHandler`. */
 export interface MCPOptions<
   T extends Tools = Tools,
   P extends Prompts = Prompts,
   B extends string = string,
+  V = ToolSchemas<T>,
+  A = PromptDescriptors<P>,
 >
   extends MCPServerOptions, Omit<Scope, "entries" | "base"> {
   readonly base?: B;
-  readonly tools?: T;
-  readonly prompts?: P;
+  // Infer schemas and descriptors by name before typing callbacks. A forwarded MCPOptions
+  // dictionary has already lost the association between each name and its definition.
+  readonly tools?: {
+    [K in keyof V]: { readonly validate?: V[K] | undefined } & ([string, ToolRegistration] extends [
+      K,
+      T[K & string],
+    ]
+      ? unknown
+      : ToolContract<ToolInput<V[K]>, ReturnType<T[K & string]["handler"]>>);
+  } & T;
+  readonly prompts?: {
+    [K in keyof A]: { readonly arguments?: A[K] | undefined } & ([
+      string,
+      PromptRegistration,
+    ] extends [K, P[K & string]]
+      ? unknown
+      : MCPPromptDefinition<PromptInput<A[K]>>);
+  } & P;
   readonly resources?: Readonly<Record<string, MCPResourceDefinition>>;
   readonly resourceTemplates?: Readonly<Record<string, MCPResourceTemplateDefinition>>;
 }
@@ -57,7 +79,7 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
     this.#prepare().handler(event),
   );
 
-  constructor(options: MCPOptions<T, P, B> = {}) {
+  constructor(options: MCPOptions = {}) {
     const {
       tools,
       prompts,
@@ -127,7 +149,10 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
     K extends string,
     D extends ToolRegistration,
     V extends MCPToolValidate | undefined = undefined,
-  >(name: K, definition: MCPToolDefinition<V> & D): MCP<Add<T, Record<K, D>>, P, B> {
+  >(
+    name: K,
+    definition: ToolContract<V, ReturnType<NoInfer<D>["handler"]>> & D,
+  ): MCP<Add<T, Record<K, D>>, P, B> {
     this.#add({ kind: "tool", name, definition });
     // SAFETY: #add registered this exact tool and key on the same host.
     return this as unknown as MCP<Add<T, Record<K, D>>, P, B>;
@@ -136,7 +161,7 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
   /** Register a prompt by name and infer its arguments from their descriptors. */
   prompt<
     K extends string,
-    D extends PromptRegistration,
+    const D extends PromptRegistration,
     const A extends Readonly<Record<string, MCPPromptArgument>> | undefined = undefined,
   >(name: K, definition: MCPPromptDefinition<A> & D): MCP<T, Add<P, Record<K, D>>, B> {
     this.#add({ kind: "prompt", name, definition });
@@ -220,10 +245,10 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
     name: N & Known<N, Prefix<B, T>>,
     args: ToolArgs<Lookup<NoInfer<N>, Prefix<B, T>>>,
     options?: MCPCallOptions,
-  ): Promise<ToolResponse<Lookup<N, Prefix<B, T>>>> {
+  ): Promise<ToolResponse<ToolLookup<N, Prefix<B, T>>>> {
     const result = await this.#prepare().catalog.callTool(name, args, nativeCall(options));
     // SAFETY: The catalog checks the selected outcome and validates the tool's final data.
-    return result as ToolResponse<Lookup<N, Prefix<B, T>>>;
+    return result as ToolResponse<ToolLookup<N, Prefix<B, T>>>;
   }
 
   /** Expand a prompt using its declared string arguments. */
@@ -273,10 +298,12 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
  */
 export function defineMCP<
   T extends Tools = {},
-  P extends Prompts = {},
+  const P extends Prompts = {},
   const B extends string = "",
->(options: MCPOptions<T, P, B> = {}): MCP<T, P, B> {
-  return new MCP(options);
+  V = ToolSchemas<T>,
+  const A = PromptDescriptors<P>,
+>(options: MCPOptions<T, P, B, V, A> = {}): MCP<T, P, B> {
+  return new MCP<T, P, B>(options);
 }
 
 /**
@@ -287,8 +314,13 @@ export function defineMCP<
  *   tools: { ping: defineTool({ handler: () => "pong" }) },
  * });
  */
-export function defineMCPHandler(options?: MCPOptions): EventHandlerWithFetch {
-  return defineMCP(options).endpoint;
+export function defineMCPHandler<
+  T extends Tools = {},
+  const P extends Prompts = {},
+  V = ToolSchemas<T>,
+  const A = PromptDescriptors<P>,
+>(options?: MCPOptions<T, P, string, V, A>): EventHandlerWithFetch {
+  return defineMCP<T, P, string, V, A>(options).endpoint;
 }
 
 /** A plugin extends the current host and returns it for type inference. */
@@ -310,6 +342,8 @@ type Join<A extends string, B extends string> = A extends "" ? B : B extends "" 
 type Prefix<B extends string, T> = { [K in keyof T & string as Join<B, K>]: T[K] };
 type Known<N extends string, T> = string extends N ? string : keyof T;
 type Lookup<N extends string, T> = N extends keyof T ? T[N] : unknown;
+// A dynamic name can select any registered handler, including one returning an extension result.
+type ToolLookup<N extends string, T> = string extends N ? T[keyof T] : Lookup<N, T>;
 type ToolArgs<D> = unknown extends D
   ? Record<string, unknown>
   : D extends { validate: { input: infer S } }
@@ -333,10 +367,8 @@ type FinalValue<R> =
       : R;
 type Structured<R> =
   R extends ExplicitToolResult<infer T> ? T : R extends string | void ? never : R;
-type PromptArgs<D> = D extends { handler: (call: infer C, ...args: never[]) => unknown }
-  ? C extends { arguments: infer A extends Record<string, string> }
-    ? A
-    : Record<string, string>
+type PromptArgs<D> = D extends PromptRegistration
+  ? Parameters<MCPPromptDefinition<PromptInput<D["arguments"]>>["handler"]>[0]["arguments"]
   : Record<string, string>;
 
 // #endregion

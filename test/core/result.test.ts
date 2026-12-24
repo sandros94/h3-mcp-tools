@@ -103,6 +103,7 @@ describe("tool results", () => {
         "missing",
         defineTool({
           validate,
+          // @ts-expect-error Replacements must supply the output schema's input.
           middleware: [() => toolResult({ content: [image] })],
           handler: () => "abc",
         }),

@@ -3,6 +3,8 @@ import { checkSchema } from "h3-route-tools/internal";
 
 import { isContentBlock } from "./content.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
+import { createNext } from "./middleware.ts";
+import type { Middleware } from "./middleware.ts";
 import { progressSequence } from "./progress.ts";
 import type { MCPPromptCall, MCPPromptDefinition, MCPPromptMessage } from "./prompt.ts";
 import { isObject, MCPProtocolError } from "./protocol.ts";
@@ -30,12 +32,8 @@ export interface MCPCallOptions extends MCPRound {
   readonly onProgress?: (update: MCPProgress) => void | Promise<void>;
 }
 
-/** Middleware runs on native and HTTP operations after checking inputs. */
-export type MCPOperationMiddleware = (
-  call: MCPToolCall | MCPPromptCall | MCPResourceCall,
-  event: H3Event,
-  next: () => Promise<unknown>,
-) => unknown;
+/** Observe native and HTTP operations after input checks, or throw to reject them. */
+export type MCPOperationMiddleware = Middleware<MCPToolCall | MCPPromptCall | MCPResourceCall>;
 
 export interface Invocation {
   round: MCPRound;
@@ -45,7 +43,7 @@ export interface Invocation {
 }
 
 export interface Executable<C> {
-  middleware?: readonly ((call: C, event: H3Event, next: () => Promise<unknown>) => unknown)[];
+  middleware?: readonly Middleware<C, unknown>[];
   handler: (call: C, event: H3Event) => unknown;
 }
 
@@ -176,8 +174,7 @@ export async function invoke<C extends { signal: AbortSignal }>(
     call.signal.throwIfAborted();
     const layer = operation.middleware?.[index];
     if (!layer) return operation.handler(call, event);
-    let pending: Promise<unknown> | undefined;
-    const next = () => (pending ??= run(index + 1));
+    const next = createNext(() => run(index + 1));
     const value = await layer(call, event, next);
     return value === undefined ? next() : value;
   }

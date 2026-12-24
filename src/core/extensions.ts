@@ -1,5 +1,7 @@
 import type { H3Event } from "h3";
 
+import { observer } from "./middleware.ts";
+import type { Middleware } from "./middleware.ts";
 import { progressSequence } from "./progress.ts";
 import { decodeHeader, isObject, MCPProtocolError, object, rpc } from "./protocol.ts";
 import type { MCPResourceDefinition } from "./resource.ts";
@@ -27,12 +29,8 @@ export interface MCPProtocolResult {
   readonly _meta?: Readonly<Record<string, unknown>>;
 }
 
-/** HTTP only. Return nothing to continue, a result to replace dispatch, or throw MCPRequestError. */
-export type MCPProtocolMiddleware = (
-  call: MCPProtocolCall,
-  event: H3Event,
-  next: () => Promise<MCPProtocolResult>,
-) => void | MCPProtocolResult | Promise<void | MCPProtocolResult>;
+/** Observe HTTP dispatch or throw MCPRequestError. Only next() can supply a result. */
+export type MCPProtocolMiddleware = Middleware<MCPProtocolCall, never, MCPProtocolResult>;
 
 /** Set nameParam when Mcp-Name must mirror a string parameter, for example `taskId`. */
 export interface MCPExtensionMethod {
@@ -116,14 +114,13 @@ export class Extensions {
       });
       Object.defineProperty(methods, name, { value: method, enumerable: true });
     }
-    return this.middleware.map(
-      (layer) => (call: Call, event: H3Event, next: () => Promise<unknown>) => {
+    return this.middleware.map((layer) => {
+      const observe = observer(layer, (value) => checkedResult(JSON.parse(JSON.stringify(value))));
+      return (call: Call, event: H3Event, next: () => Promise<unknown>) => {
         const { signal, ...data } = request(call);
-        return layer({ ...structuredClone(data), signal }, event, async () =>
-          checkedResult(await next()),
-        );
-      },
-    );
+        return observe({ ...structuredClone(data), signal }, event, next);
+      };
+    });
   }
 
   checkName(call: Call, headers: Headers) {

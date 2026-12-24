@@ -2,7 +2,13 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { H3Event } from "h3";
 
 import type { MCPProtocolResult } from "./extensions.ts";
-import type { ExplicitToolResult, MCPExtensionResult, MCPToolWork } from "./result.ts";
+import type { Middleware } from "./middleware.ts";
+import type {
+  ExplicitToolResult,
+  MCPExtensionResult,
+  MCPToolWork,
+  NonExtension,
+} from "./result.ts";
 import type { InputRequired, MCPRound } from "./round.ts";
 import type { MCPSchema, MCPSchemaDescriptor, SchemaInput, SchemaOutput } from "./schema.ts";
 
@@ -67,11 +73,10 @@ export type MCPToolDefinition<
     readonly openWorldHint?: boolean;
   };
   readonly _meta?: Readonly<Record<string, unknown>>;
-  readonly middleware?: readonly ((
-    call: Call<NoInfer<TValidate>>,
-    event: H3Event,
-    next: () => Promise<unknown>,
-  ) => unknown)[];
+  readonly middleware?: readonly Middleware<
+    Call<NoInfer<TValidate>>,
+    NoInfer<ToolSelection<TValidate, TReturn>>
+  >[];
   readonly handler: (call: Call<NoInfer<TValidate>>, event: H3Event) => TReturn;
 } & (TValidate extends MCPToolValidate
   ? { readonly validate: TValidate & ObjectInput<TValidate> }
@@ -115,11 +120,20 @@ type Call<TValidate> = MCPToolCall<
 
 type MaybePromise<T> = T | Promise<T>;
 type Completed<T> = T | ExplicitToolResult<T> | MCPToolError;
-type ToolReturn<TValidate> = TValidate extends { output: infer TSchema }
-  ? MaybePromise<
-      | Completed<SchemaInput<TSchema>>
-      | MCPToolWork<MaybePromise<Completed<SchemaInput<TSchema>>>>
-      | InputRequired
-      | MCPExtensionResult<MCPProtocolResult>
-    >
+type CheckedOutcome<S> =
+  | Completed<SchemaInput<S>>
+  | MCPToolWork<MaybePromise<Completed<SchemaInput<S>>>>;
+type ToolSelection<V, R> =
+  | Extract<Awaited<R>, MCPExtensionResult<MCPProtocolResult>>
+  | InputRequired
+  | MCPToolError
+  | ((Awaited<R> | (V extends { output: infer S } ? CheckedOutcome<S> : never)) & NonExtension);
+type ToolReturn<TValidate> = TValidate extends { output: infer S }
+  ? MaybePromise<CheckedOutcome<S> | InputRequired | MCPExtensionResult<MCPProtocolResult>>
   : unknown;
+
+/** Keep the handler's actual return type when checking which results middleware can select. */
+export type ToolContract<V extends MCPToolValidate | undefined, R> = MCPToolDefinition<
+  V,
+  R & ToolReturn<V>
+>;

@@ -156,13 +156,16 @@ describe("extension factories", () => {
     expect(await invoke("tools/call", { name: "build", arguments: {} }, "build")).toMatchObject({
       result: { isError: true },
     });
-    const replaced = defineMCP()
-      .register(backend)
-      .tool("build", build)
-      .use(async (_call, _event, next) => {
-        await next();
-        return "skip";
-      });
+    const replacement = defineTool({
+      ...build,
+      middleware: [
+        async (_call, _event, next) => {
+          await next();
+          return "skip";
+        },
+      ],
+    });
+    const replaced = defineMCP().register(backend).tool("build", replacement);
     expect(await replaced.callTool("build", args.arguments, { clientCapabilities })).toMatchObject({
       resultType: "complete",
       structuredContent: "skip",
@@ -176,7 +179,11 @@ describe("extension factories", () => {
     const native = await server.callTool("build", args.arguments, { clientCapabilities });
     if (native.resultType !== "task") throw new Error("Expected task");
     expectTypeOf(native.taskId).toEqualTypeOf<string>();
-    expect(create).toHaveBeenCalledTimes(2);
+    const name: string = "build";
+    const dynamic = await server.callTool(name, args.arguments, { clientCapabilities });
+    expectTypeOf(dynamic.resultType).toEqualTypeOf<"task" | "complete" | "input_required">();
+    expect(dynamic.resultType).toBe("task");
+    expect(create).toHaveBeenCalledTimes(3);
     for (const method of ["tasks/get", "tasks/update", "tasks/cancel"]) {
       expect(await invoke(method, { taskId }, taskId, {})).toMatchObject(missing);
       expect(await invoke(method, { taskId }, "wrong")).toMatchObject({ error: { code: -32020 } });

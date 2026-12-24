@@ -1,5 +1,6 @@
 import type { H3Event } from "h3";
 
+import type { Middleware } from "./middleware.ts";
 import type {
   MCPPromptCompletion,
   MCPPromptCompletionCall,
@@ -42,11 +43,7 @@ export interface MCPResourceDefinition<Key extends string = string> extends Pick
   readonly uri?: string;
   readonly baseURI?: string;
   readonly mimeType?: string;
-  readonly middleware?: readonly ((
-    call: MCPResourceCall<Key>,
-    event: H3Event,
-    next: () => Promise<unknown>,
-  ) => unknown)[];
+  readonly middleware?: readonly Middleware<MCPResourceCall<Key>, ResourceReturn>[];
   readonly handler: (
     call: MCPResourceCall<Key>,
     event: H3Event,

@@ -2,6 +2,8 @@ import type { H3Event } from "h3";
 
 import { isResourceContent } from "./content.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
+import { observer, operationSnapshot } from "./middleware.ts";
+import type { Middleware } from "./middleware.ts";
 import { executePrompt, executeTool, invoke } from "./operations.ts";
 import type { Executable, Invocation, MCPOperationMiddleware } from "./operations.ts";
 import type {
@@ -10,6 +12,7 @@ import type {
   MCPPromptCompletion,
   MCPPromptCompletionCall,
   MCPPromptDefinition,
+  PromptReturn,
 } from "./prompt.ts";
 import { MCPProtocolError } from "./protocol.ts";
 import {
@@ -76,14 +79,16 @@ export type ToolRegistration = Pick<
   "title" | "description" | "icons" | "annotations" | "_meta"
 > &
   Executable<never> & { validate?: MCPToolValidate | undefined };
+
 export type PromptRegistration = Pick<
   MCPPromptDefinition,
   "title" | "description" | "icons" | "_meta"
-> &
-  Executable<never> & {
-    arguments?: Readonly<Record<string, MCPPromptArgument>> | undefined;
-    complete?: (call: never, event: H3Event) => MCPPromptCompletion | Promise<MCPPromptCompletion>;
-  };
+> & {
+  middleware?: readonly Middleware<never, PromptReturn>[];
+  handler: (call: never, event: H3Event) => ReturnType<MCPPromptDefinition["handler"]>;
+  arguments?: Readonly<Record<string, MCPPromptArgument>> | undefined;
+  complete?: (call: never, event: H3Event) => MCPPromptCompletion | Promise<MCPPromptCompletion>;
+};
 
 type Registration =
   | {
@@ -174,7 +179,9 @@ export class Catalog {
     this.scopes.push(scope);
     const scopes = [...parents, scope];
     const base = join(prefix, scope.base);
-    const middleware = scopes.flatMap((parent) => parent.middleware ?? []);
+    const middleware = scopes
+      .flatMap((parent) => parent.middleware ?? [])
+      .map((layer) => observer(layer, operationSnapshot));
     for (const entry of scope.entries) {
       const name = join(base, entry.name);
       if (entry.kind === "mount") {

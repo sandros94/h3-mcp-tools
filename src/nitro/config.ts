@@ -1,4 +1,4 @@
-import type { MCPOptions, MCPPlugin } from "../core/mcp.ts";
+import type { MCPOptions, MCPPlugin, Prompts, Tools } from "../core/mcp.ts";
 
 /** Runtime options for the discovered server. Each field replaces its inline default. */
 export interface MCPConfig extends MCPOptions {
@@ -15,6 +15,8 @@ export interface MCPConfig extends MCPOptions {
  * });
  */
 /* @__NO_SIDE_EFFECTS__ */
-export function defineMCPConfig(config: MCPConfig): MCPConfig {
+export function defineMCPConfig<T extends Tools, const P extends Prompts, V, const A>(
+  config: MCPOptions<T, P, string, V, A> & Pick<MCPConfig, "plugins">,
+): MCPConfig {
   return config;
 }

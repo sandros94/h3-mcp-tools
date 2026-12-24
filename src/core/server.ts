@@ -156,8 +156,7 @@ export function createServerEndpoint(
     requestPolicy(options),
   );
 
-  // Check routing headers before a plugin can act on the target. Attach server metadata once,
-  // including when middleware replaces a result or short-circuits the method.
+  // Check routing headers before a plugin can act on the target. Attach server metadata once.
   async function dispatch(
     call: Parameters<Method["handler"]>[0],
     event: H3Event,

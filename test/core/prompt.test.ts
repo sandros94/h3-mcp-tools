@@ -1,7 +1,7 @@
 import { H3Event, toRequest } from "h3";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { definePrompt } from "../../src/core/index.ts";
+import { defineMCP, definePrompt } from "../../src/core/index.ts";
 import type { MCPPromptMessage } from "../../src/core/index.ts";
 
 const messages = [{ role: "user", content: { type: "text", text: "Start a review" } }] as const;
@@ -109,6 +109,15 @@ describe("definePrompt", () => {
     const prompt = definePrompt({ handler: () => transcript });
 
     expectTypeOf<ReturnType<typeof prompt.handler>>().toEqualTypeOf<typeof transcript>();
+  });
+
+  it("checks direct prompt handlers as well as reusable definitions", async () => {
+    const server = defineMCP().prompt("issue", { handler: () => messages });
+    await expect(server.getPrompt("issue", {})).resolves.toMatchObject({ messages });
+    // @ts-expect-error A direct registration must return valid content blocks too.
+    defineMCP().prompt("broken", { handler: () => [{ role: "user", content: {} }] });
+    // @ts-expect-error The same requirement applies to the constructor catalog.
+    defineMCP({ prompts: { broken: { handler: () => [{ role: "user", content: {} }] } } });
   });
 
   it("rejects invalid prompt definitions and calls", () => {

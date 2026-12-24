@@ -153,6 +153,61 @@ describe("defineMCP", () => {
     const numeric = (_call: { arguments: { id: number } }) => [];
     // @ts-expect-error Prompt arguments are strings.
     defineMCP().prompt("broken", { arguments: descriptors, handler: numeric });
+    // @ts-expect-error Constructor handlers must accept the same transformed arguments.
+    defineMCP({ tools: { broken: { validate, handler: wrong } } });
+    const name: string = "computed";
+    // @ts-expect-error Even a computed key has a known schema and handler.
+    defineMCP({ tools: { [name]: { validate, handler: wrong } } });
+    // @ts-expect-error HTTP-only middleware must accept the transformed arguments too.
+    defineMCPHandler({ tools: { broken: { validate, handler: () => "", middleware: [wrong] } } });
+    const broken = { arguments: descriptors, handler: numeric };
+    // @ts-expect-error Neither form accepts numeric prompt arguments.
+    defineMCP({ prompts: { broken } });
+    // @ts-expect-error The HTTP-only helper uses the same prompt contract.
+    defineMCPHandler({ prompts: { broken } });
+  });
+
+  it("infers each constructor entry independently, including middleware and completions", async () => {
+    const server = defineMCP({
+      tools: {
+        lookup: {
+          validate: { input: z.object({ id: z.string().transform(Number) }) },
+          middleware: [
+            (call, _event, next) => {
+              expectTypeOf(call.arguments.id).toBeNumber();
+              return next();
+            },
+          ],
+          handler: (call) => ({ id: call.arguments.id }),
+        },
+        ping: { handler: () => true },
+      },
+      prompts: {
+        summary: {
+          arguments: { id: { required: true }, style: {} },
+          complete(call) {
+            expectTypeOf(call.argument.name).toEqualTypeOf<"id" | "style">();
+            return { values: [] };
+          },
+          handler(call) {
+            expectTypeOf(call.arguments.id).toBeString();
+            expectTypeOf(call.arguments.style).toEqualTypeOf<string | undefined>();
+            return [];
+          },
+        },
+        ignored: { arguments: { id: { required: true } }, handler: () => [] },
+      },
+    });
+    const result = await server.callTool("lookup", { id: "42" });
+    expect.assert(result.resultType === "complete");
+    expectTypeOf(result.structuredContent).toEqualTypeOf<{ id: number } | undefined>();
+    const ping = await server.callTool("ping", {});
+    expect.assert(ping.resultType === "complete");
+    expectTypeOf(ping.structuredContent).toEqualTypeOf<boolean | undefined>();
+    expect(result.structuredContent).toEqual({ id: 42 });
+    await server.getPrompt("summary", { id: "42" });
+    // @ts-expect-error Required arguments come from descriptors, not the handler's parameters.
+    await expect(server.getPrompt("ignored", {})).rejects.toMatchObject({ code: -32602 });
   });
 
   it("rejects non-ASCII method and version headers even when they match the body", async () => {
@@ -586,6 +641,7 @@ describe("defineMCP", () => {
       definePrompt({
         arguments: { id: {} },
         complete,
+        // @ts-expect-error Invalid content must also fail at runtime for JavaScript callers.
         middleware: [() => [{ role: "user", content: {} }]],
         handler: () => [],
       }),

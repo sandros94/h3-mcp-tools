@@ -130,11 +130,24 @@ function assertContent(content: readonly MCPContent[]): void {
   }
 }
 
+// An extension bypasses the output schema, even when that schema accepts unknown inputs.
+declare const extension: unique symbol;
+export type NonExtension =
+  | (object & { readonly [extension]?: never })
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined;
+
 // Emitted declarations erase the type of #run. Keep its payload in the instance type.
 declare const payload: unique symbol;
 
 /** A negotiated alternative to the tool's normal result, created only by extensionResult(). */
 export class MCPExtensionResult<T extends MCPProtocolResult> {
+  declare readonly [extension]: true;
   declare readonly [payload]: T;
   readonly #run: () => T | Promise<T>;
   readonly id: string;

@@ -3,10 +3,11 @@ import { cp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { toRequest } from "h3";
-import mcp from "h3-mcp-tools/nitro";
+import mcp, { defineMCPConfig } from "h3-mcp-tools/nitro";
 import { build, createDevServer, createNitro, prepare, startPreview } from "nitro/builder";
 import { join } from "pathe";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
 
 const rootDir = fileURLToPath(new URL("./fixtures/app/", import.meta.url));
 const version = "2026-07-28";
@@ -43,6 +44,26 @@ function post(
 }
 
 describe("h3-mcp-tools/nitro", () => {
+  it("infers inline tool and prompt calls in runtime configuration", () => {
+    const validate = { input: z.object({ id: z.number() }) };
+    const config = defineMCPConfig({
+      tools: { lookup: { validate, handler: (call) => call.arguments.id.toFixed() } },
+      prompts: {
+        summary: {
+          arguments: { id: { required: true } },
+          handler(call) {
+            expectTypeOf(call.arguments.id).toBeString();
+            return [];
+          },
+        },
+      },
+    });
+    expect(config.tools?.lookup?.validate).toBe(validate);
+    const handler = (_call: { arguments: { id: string } }) => "";
+    // @ts-expect-error A runtime config must check the same input contract as defineMCP().
+    defineMCPConfig({ tools: { lookup: { validate, handler } } });
+  });
+
   it.for([".", "../other", "/absolute", "C:/"])(
     'rejects mcp.dir "%s" outside a server subdirectory',
     async (dir, { onTestFinished }) => {

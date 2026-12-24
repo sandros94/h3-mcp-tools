@@ -1,5 +1,6 @@
 import type { H3Event } from "h3";
 
+import type { Middleware } from "./middleware.ts";
 import type { MCPResourceContent } from "./resource.ts";
 import { text } from "./result.ts";
 import type { InputRequired, MCPRound } from "./round.ts";
@@ -77,11 +78,7 @@ export type MCPPromptDefinition<
 > = Metadata & {
   /** Replace the file-derived name. An explicit registration key takes precedence. */
   readonly name?: string;
-  readonly middleware?: readonly ((
-    call: Call<NoInfer<TArguments>>,
-    event: H3Event,
-    next: () => Promise<unknown>,
-  ) => unknown)[];
+  readonly middleware?: readonly Middleware<Call<NoInfer<TArguments>>, PromptReturn>[];
   readonly handler: (call: Call<NoInfer<TArguments>>, event: H3Event) => TReturn;
 } & (TArguments extends Descriptors
     ? {
@@ -123,7 +120,7 @@ interface Metadata {
   readonly _meta?: Readonly<Record<string, unknown>>;
 }
 
-type PromptReturn = readonly MCPPromptMessage[] | InputRequired;
+export type PromptReturn = readonly MCPPromptMessage[] | InputRequired;
 type Messages = PromptReturn | Promise<PromptReturn>;
 type Descriptors = Readonly<Record<string, MCPPromptArgument>>;
 type Call<TArguments> = MCPPromptCall<

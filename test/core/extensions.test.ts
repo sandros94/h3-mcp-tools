@@ -125,6 +125,114 @@ describe("protocol plugins", () => {
     expect((await defineMCP().request("/", post("builds/get"))).status).toBe(404);
   });
 
+  it("keeps downstream failures when observers wait before adopting next()", async () => {
+    const cause = new Error("private");
+    const handler = vi.fn<() => Promise<never>>(() => Promise.reject(cause));
+    const server = defineMCP()
+      .useProtocol(async (_call, _event, next) => {
+        void next();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      })
+      .use(async (_call, _event, next) => {
+        void next();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      })
+      .tool("build", defineTool({ handler }));
+    const res = await server.request("/", post("tools/call", { name: "build" }, "build"));
+    expect(await res.json()).toMatchObject({ error: { code: -32603 } });
+    await expect(server.callTool("build", {})).rejects.toBe(cause);
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects protocol replacements without running the skipped operation", async () => {
+    const handler = vi.fn<() => number>(() => 42);
+    const server = defineMCP()
+      .tool("build", defineTool({ validate: { output: z.number() }, handler }))
+      .useProtocol(({ method }) =>
+        // @ts-expect-error Global middleware cannot invent a method result.
+        method === "tools/call"
+          ? { resultType: "complete", structuredContent: "wrong", content: [] }
+          : { resultType: "input_required", requestState: "retry" },
+      );
+    for (const request of [post("tools/call", { name: "build" }, "build"), post("tools/list")]) {
+      expect(await (await server.request("/", request)).json()).toMatchObject({
+        error: { code: -32603 },
+      });
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("observes JSON results even when a nested value is a proxy", async () => {
+    const server = defineMCP()
+      .extension(id, {
+        methods: {
+          "builds/get": {
+            handler: () => ({ resultType: "complete", data: new Proxy({ saved: true }, {}) }),
+          },
+        },
+      })
+      .useProtocol(async (_call, _event, next) => {
+        expect(await next()).toMatchObject({ data: { saved: true } });
+      });
+    const response = await server.request("/", post("builds/get"));
+    expect(await response.json()).toMatchObject({ result: { data: { saved: true } } });
+  });
+
+  it("observes protocol outcomes without modifying the validated reply", async () => {
+    const transform = vi.fn<(input: string) => number>(Number);
+    const server = defineMCP()
+      .tool(
+        "build",
+        defineTool({
+          validate: { output: z.string().transform(transform).pipe(z.number()) },
+          handler: () => "42",
+        }),
+      )
+      .useProtocol(async (_call, _event, next) => {
+        const result = await next();
+        expect(result.resultType).toBe("complete");
+        Object.assign(result, { structuredContent: "wrong" });
+        return result;
+      });
+    const response = await server.request("/", post("tools/call", { name: "build" }, "build"));
+    expect(await response.json()).toMatchObject({ result: { structuredContent: 42 } });
+    expect(transform).toHaveBeenCalledOnce();
+  });
+
+  it("keeps non-cloneable inputs to the output schema private without breaking next()", async () => {
+    const schema = z.custom<() => number>().transform((read) => read());
+    const tool = defineTool({
+      validate: { output: { schema, jsonSchema: { type: "number" } } },
+      handler: () => () => 42,
+    });
+    const host = defineMCP({ tools: { build: tool } }).use(async (_call, _event, next) => {
+      const value = next();
+      expect(next()).toBe(value);
+      expect(await value).toBeUndefined();
+    });
+    await expect(host.callTool("build", {})).resolves.toMatchObject({ structuredContent: 42 });
+  });
+
+  it("prevents server and mounted middleware from replacing native data", async () => {
+    const tool = defineTool({ handler: () => 42 });
+    // @ts-expect-error The server cannot replace a number with cached data.
+    const host = defineMCP({ tools: { build: tool } }).use(() => ({ cached: true }));
+    await expect(host.callTool("build", {})).rejects.toThrow(/middleware/i);
+    const child = defineMCP({
+      middleware: [
+        // @ts-expect-error Constructor middleware has the same restriction after next().
+        async (_call, _event, next) => {
+          await next();
+          return { cached: true };
+        },
+      ],
+      tools: { build: tool },
+    });
+    await expect(defineMCP().mount("ci", child).callTool("ci.build", {})).rejects.toThrow(
+      /middleware/i,
+    );
+  });
+
   it("checks raw tool parameter mirrors before protocol middleware", async () => {
     const guard = vi.fn<() => void>();
     const server = defineMCP()
