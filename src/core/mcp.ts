@@ -182,11 +182,16 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
   ): this {
     // SAFETY: The catalog supplies the variables of this path only to its own callbacks.
     this.#add({
-      kind: "template",
+      kind: "path",
       name: path,
       definition: definition as MCPResourceTemplateDefinition,
     });
     return this;
+  }
+
+  /** @internal File discovery supplies a URI or URI template, not a path with h3 aliases. */
+  ["~resource"](uri: string, definition: MCPResourceTemplateDefinition): void {
+    this.#add({ kind: uri.includes("{") ? "template" : "resource", name: uri, definition });
   }
 
   /** Mount a snapshot. Later changes to the child do not affect this host. */

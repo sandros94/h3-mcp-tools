@@ -257,6 +257,7 @@ describe("h3-mcp-tools/nitro", () => {
               { uriTemplate: "repo://tracker/files/{name}.json" },
               { uriTemplate: "repo://tracker/issues/{id}" },
               { uriTemplate: "repo://archive/issues?id={id}" },
+              { uriTemplate: "repo://editor/drafts/:id?revision={rev}" },
             ],
           },
         });
@@ -274,6 +275,7 @@ describe("h3-mcp-tools/nitro", () => {
           ["repo://tracker/status", "Online"],
           ["repo://tracker/notes?view=latest", "Latest"],
           ["repo://archive/issues?id=7", "7"],
+          ["repo://editor/drafts/:id?revision=7", '{"rev":"7"}'],
           ["repo://tracker/files/q1.2026.json", "q1.2026"],
           ["repo://tracker/guide", "Welcome"],
           ["repo://tracker/issues/42", "42"],
@@ -282,6 +284,9 @@ describe("h3-mcp-tools/nitro", () => {
             await (await send(post("resources/read", { uri }, { "mcp-name": uri }))).json(),
           ).toMatchObject({ result: { contents: [{ uri, text }] } });
         }
+        const uri = "repo://editor/drafts/42?revision=7";
+        const missing = await send(post("resources/read", { uri }, { "mcp-name": uri }));
+        expect(await missing.json()).toMatchObject({ error: { code: -32602, data: { uri } } });
       } finally {
         await preview.close();
       }

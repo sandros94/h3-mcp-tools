@@ -92,7 +92,7 @@ export type PromptRegistration = Pick<
 
 type Registration =
   | {
-      kind: "resource" | "template";
+      kind: "resource" | "template" | "path";
       name: string;
       definition: MCPResourceTemplateDefinition;
       extension?: string;
@@ -188,7 +188,7 @@ export class Catalog {
         this.collect(entry.scope, scopes, name);
         continue;
       }
-      if (entry.kind === "resource" || entry.kind === "template") {
+      if (entry.kind === "resource" || entry.kind === "template" || entry.kind === "path") {
         const definition = entry.definition;
         const fallback =
           definition.baseURI ??
@@ -212,7 +212,7 @@ export class Catalog {
               operation,
             });
         } else {
-          const template = { ...operation, ...preparePattern(entry.name, fallback) };
+          const template = { ...operation, ...preparePattern(entry.name, entry.kind, fallback) };
           const { uriTemplate } = template;
           const existing = insertPattern(this.#patterns, template);
           if (existing) {

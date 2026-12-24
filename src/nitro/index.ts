@@ -133,7 +133,6 @@ function resourceRegistration(binding: string, path: string): string {
   return `{
     const uri = ${binding}.uri${fallback};
     ${valid ? "" : `if (uri === undefined) throw new TypeError(${JSON.stringify(message)});`}
-    if (uri.includes("{")) server.resourceTemplate(uri, ${binding});
-    else server.resource(uri, ${binding});
+    server["~resource"](uri, ${binding});
   }`;
 }

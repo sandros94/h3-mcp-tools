@@ -54,8 +54,12 @@ const boundary = /([:/?#&=])/;
 const scalar = /^(?:[\w.~-]|%[\da-fA-F]{2})+$/;
 
 /** Resolve only the literal directory. Never parse an inherited base as a pattern. */
-export function preparePattern(value: string, base?: string): ResourcePattern {
-  const uriTemplate = resolveTemplate(value, base);
+export function preparePattern(
+  value: string,
+  syntax: "path" | "template",
+  base?: string,
+): ResourcePattern {
+  const uriTemplate = resolveTemplate(value, syntax, base);
   const keys = new Map<string, number>();
   const parts = uriTemplate.split(boundary).map((part, index): Part => {
     if (!/[{}]/.test(part)) return part;
@@ -79,7 +83,7 @@ export function preparePattern(value: string, base?: string): ResourcePattern {
   return { uriTemplate, variables: [...keys.keys()], parts };
 }
 
-function resolveTemplate(value: string, base?: string): string {
+function resolveTemplate(value: string, syntax: "path" | "template", base?: string): string {
   // Split at literal URI delimiters before parsing path aliases. Keep `file:/` and `file:///` distinct.
   const [, scheme = "", authority = "", path = "", extra = ""] =
     /^([a-z][a-z\d+.-]*:)?(\/\/[^/?#]*)?([^?#]*)(.*)$/is.exec(value)!;
@@ -89,7 +93,7 @@ function resolveTemplate(value: string, base?: string): string {
   const segments = path.split("/");
   let first = -1;
   for (const [i, segment] of segments.entries()) {
-    if (segment.startsWith(":")) {
+    if (syntax === "path" && segment.startsWith(":")) {
       const token = /^:([a-zA-Z_]\w*)(\.[\w.~-]+)?$/.exec(segment);
       if (!token) throw new TypeError(`Invalid resource variable in ${value}`);
       segments[i] = `{${token[1]}}${token[2] ?? ""}`;
