@@ -111,8 +111,12 @@ export class Extensions {
       Object.defineProperty(methods, name, { value: method, enumerable: true });
     }
     return this.middleware.map(
-      (layer) => (call: Call, event: H3Event, next: () => Promise<unknown>) =>
-        layer(request(call), event, async () => checkedResult(await next())),
+      (layer) => (call: Call, event: H3Event, next: () => Promise<unknown>) => {
+        const { signal, ...data } = request(call);
+        return layer({ ...structuredClone(data), signal }, event, async () =>
+          checkedResult(await next()),
+        );
+      },
     );
   }
 

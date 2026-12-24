@@ -32,6 +32,26 @@ function post(
 }
 
 describe("protocol plugins", () => {
+  it("keeps checked routing and client metadata private to each protocol observer", async () => {
+    let originalSignal: AbortSignal | undefined;
+    const server = defineMCP()
+      .tool("first", defineTool({ handler: () => 1 }))
+      .tool("second", defineTool({ handler: () => 2 }))
+      .useProtocol(({ params, clientCapabilities, signal }) => {
+        originalSignal = signal;
+        Object.assign(params, { name: "second" });
+        Object.assign(clientCapabilities, { extensions: {} });
+      })
+      .useProtocol(({ params, meta, clientCapabilities, signal }) => {
+        expect(params._meta).toBe(meta);
+        expect(meta["io.modelcontextprotocol/clientCapabilities"]).toBe(clientCapabilities);
+        expect(clientCapabilities.extensions).toEqual({ [id]: {} });
+        expect(signal).toBe(originalSignal);
+      });
+    const response = await server.request("/", post("tools/call", { name: "first" }, "first"));
+    expect(await response.json()).toMatchObject({ result: { structuredContent: 1 } });
+  });
+
   it("rejects intermediate and task creation results on extension methods", async () => {
     for (const resultType of ["input_required", "task"]) {
       const server = defineMCP().extension(id, {
