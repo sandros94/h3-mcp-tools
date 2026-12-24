@@ -55,8 +55,8 @@ type ResourceMetadata = Pick<
   MCPResourceDefinition,
   "name" | "title" | "description" | "mimeType" | "icons" | "_meta"
 >;
-export type MCPResourceDescriptor = ResourceMetadata & { uri: string };
-export type MCPTemplateDescriptor = ResourceMetadata & { uriTemplate: string };
+export type MCPResourceDescriptor = ResourceMetadata & { readonly uri: string };
+export type MCPTemplateDescriptor = ResourceMetadata & { readonly uriTemplate: string };
 
 export interface Scope {
   readonly base?: string;
@@ -172,7 +172,9 @@ export class Catalog {
     return { resultType: "complete", ttlMs: 0, cacheScope: "private", contents };
   }
 
-  private collect(scope: Scope, parents: Scope[], prefix: string) {
+  private collect(registration: Scope, parents: Scope[], prefix: string) {
+    // A nested registration can occur under several mounts. Each traversal owns its filters.
+    const scope = { ...registration };
     this.scopes.push(scope);
     const scopes = [...parents, scope];
     const base = join(prefix, scope.base);
@@ -201,7 +203,11 @@ export class Catalog {
               `MCP extension ${entry.extension} requires a resource already registered at ${uri}`,
             );
           if (!duplicate(this.resources, uri))
-            this.resources.set(uri, { scopes, descriptor: { ...metadata, uri }, operation });
+            this.resources.set(uri, {
+              scopes,
+              descriptor: snapshot({ ...metadata, uri }),
+              operation,
+            });
         } else {
           const template = { ...operation, ...preparePattern(entry.name, fallback) };
           const { uriTemplate } = template;
@@ -212,7 +218,7 @@ export class Catalog {
           }
           this.templates.set(uriTemplate, {
             scopes,
-            descriptor: { ...metadata, uriTemplate },
+            descriptor: snapshot({ ...metadata, uriTemplate }),
             operation: template,
           });
         }
@@ -230,12 +236,12 @@ export class Catalog {
         const operation = definition as Executable<MCPToolCall>;
         this.tools.set(name, {
           scopes,
-          descriptor: {
+          descriptor: snapshot({
             ...metadata,
             annotations: definition.annotations,
             inputSchema,
             outputSchema,
-          },
+          }),
           operation: {
             handler: operation.handler,
             schema,
@@ -245,17 +251,26 @@ export class Catalog {
       } else if (entry.kind === "prompt") {
         const definition = entry.definition;
         const args = definition.arguments;
+        const descriptor = snapshot({
+          ...metadata,
+          arguments:
+            args &&
+            Object.entries(args).map(([name, { title, description, required }]) => ({
+              name,
+              title,
+              description,
+              required,
+            })),
+        });
         const operation = definition as Prompt;
         this.prompts.set(name, {
           scopes,
-          descriptor: {
-            ...metadata,
-            arguments:
-              args && Object.entries(args).map(([key, value]) => ({ ...value, name: key })),
-          },
+          descriptor,
           operation: {
             ...operation,
-            arguments: args ?? {},
+            arguments: Object.fromEntries(
+              (descriptor.arguments ?? []).map((arg) => [arg.name, arg]),
+            ),
             middleware: [...middleware, ...(operation.middleware ?? [])],
           },
         });
@@ -287,6 +302,13 @@ export async function visible<T extends { name: string }>(
     );
   }
   return entries.map((item) => item.descriptor);
+}
+
+// Give filters the same immutable JSON clients see, without freezing the author's objects.
+function snapshot<T>(descriptor: T): T {
+  return JSON.parse(JSON.stringify(descriptor), (_key, value: unknown) =>
+    value && typeof value === "object" ? Object.freeze(value) : value,
+  );
 }
 
 function duplicate(table: ReadonlyMap<string, unknown>, key: string): boolean {

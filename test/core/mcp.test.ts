@@ -100,6 +100,51 @@ describe("defineMCP", () => {
     }
   });
 
+  it("isolates filters on nested mounts and paginates after each branch selects entries", async () => {
+    const tool = defineTool({ handler: () => 1 });
+    const leaf = defineMCP({
+      tools: { first: tool, second: tool },
+      listTools: (entries) => entries.slice(0, 1),
+    });
+    const child = defineMCP().mount("leaf", leaf);
+    const root = defineMCP({ pageSize: 1 }).mount("a", child).mount("b", child);
+
+    const first = await (await root.request("/", post("tools/list"))).json();
+    expect(first.result.tools).toMatchObject([{ name: "a.leaf.first" }]);
+    expect(first.result.nextCursor).toBeTypeOf("string");
+    const second = await root.request("/", post("tools/list", { cursor: first.result.nextCursor }));
+    expect(await second.json()).toMatchObject({ result: { tools: [{ name: "b.leaf.first" }] } });
+  });
+
+  it("snapshots public arguments and schemas without freezing application definitions", async () => {
+    const field = { "type": "string", "x-mcp-header": "Issue" };
+    const jsonSchema = { type: "object", properties: { id: field } };
+    const argument = { required: true, internalId: "private" };
+    const server = defineMCP({
+      tools: {
+        lookup: defineTool({
+          validate: { input: { schema: z.object({ id: z.string() }), jsonSchema } },
+          handler: () => "found",
+        }),
+      },
+      prompts: { review: definePrompt({ arguments: { issue: argument }, handler: () => [] }) },
+      listTools(entries) {
+        Reflect.set(entries[0]!.inputSchema.properties as object, "id", { type: "number" });
+        return entries;
+      },
+    }).freeze();
+    field["x-mcp-header"] = "Ticket";
+    argument.required = false;
+
+    const listing = await server.request("/", post("tools/list"));
+    expect(await listing.json()).toMatchObject({
+      result: { tools: [{ inputSchema: { properties: { id: { "x-mcp-header": "Issue" } } } }] },
+    });
+    const prompts = await (await server.request("/", post("prompts/list"))).json();
+    expect(prompts.result.prompts[0].arguments).toEqual([{ name: "issue", required: true }]);
+    await expect(server.getPrompt("review", {})).rejects.toMatchObject({ code: -32602 });
+  });
+
   it("keeps explicit keys ahead of file names for tools and prompts", async () => {
     const lookup = defineTool({ name: "file.tool", handler: (call) => call.name });
     const summary = definePrompt({
