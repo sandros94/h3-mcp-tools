@@ -1,5 +1,6 @@
 import type { H3Event } from "h3";
 
+import { isResourceContent } from "./content.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
 import { executePrompt, executeTool, invoke } from "./operations.ts";
 import type { Executable, Invocation, MCPOperationMiddleware } from "./operations.ts";
@@ -10,7 +11,7 @@ import type {
   MCPPromptCompletionCall,
   MCPPromptDefinition,
 } from "./prompt.ts";
-import { isObject, MCPProtocolError } from "./protocol.ts";
+import { MCPProtocolError } from "./protocol.ts";
 import {
   insertPattern,
   matchResource,
@@ -160,17 +161,10 @@ export class Catalog {
     if (contents === resourceNotFound()) throw new MCPProtocolError("resource", uri);
     const interim = InputRequired.read(contents, round);
     if (interim) return interim;
-    if (
-      !Array.isArray(contents) ||
-      !contents.every(
-        (item) =>
-          isObject(item) &&
-          typeof item.uri === "string" &&
-          validURI(item.uri) &&
-          (typeof item.text === "string") !== (typeof item.blob === "string"),
-      )
-    )
-      throw new TypeError(`Invalid contents from ${target.name}`);
+    if (!Array.isArray(contents)) throw new TypeError(`Invalid contents from ${target.name}`);
+    for (const item of contents) {
+      if (!isResourceContent(item)) throw new TypeError(`Invalid contents from ${target.name}`);
+    }
     return { resultType: "complete", ttlMs: 0, cacheScope: "private", contents };
   }
 

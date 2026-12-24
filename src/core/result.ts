@@ -1,3 +1,4 @@
+import { isContentBlock } from "./content.ts";
 import { checkedResult, requireClientExtension } from "./extensions.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
 import type { ContentBlock } from "./prompt.ts";
@@ -70,7 +71,12 @@ export function structuredResult<T>(
   content?: readonly MCPContent[],
   name?: string,
 ): Success<T> {
-  const serialized = JSON.stringify(data);
+  if (content !== undefined) assertContent(content);
+  const serialized = JSON.stringify(data, (_key, value: unknown) => {
+    if (typeof value === "number" && !Number.isFinite(value))
+      throw new TypeError("Expected finite numbers in structured tool content");
+    return value;
+  });
   if (serialized === undefined)
     throw new TypeError(
       name === undefined
@@ -101,8 +107,10 @@ export function explicitResult(
   { structuredContent, content }: MCPResultContent<unknown>,
   name?: string,
 ): MCPToolResult {
-  if (structuredContent === undefined && content !== undefined)
+  if (structuredContent === undefined && content !== undefined) {
+    assertContent(content);
     return { resultType: "complete", content };
+  }
   return structuredResult(structuredContent, content, name);
 }
 
@@ -111,7 +119,15 @@ export type ToolOutcome = MCPToolResult | ExplicitToolResult<unknown> | MCPToolE
 export function toToolResult(result: ToolOutcome): MCPToolResult {
   if (MCPToolError.isMCPToolError(result)) return toolFailure(result.message);
   if (ExplicitToolResult.isResult(result)) return explicitResult(result.value);
+  assertContent(result.content);
   return result;
+}
+
+function assertContent(content: readonly MCPContent[]): void {
+  if (!Array.isArray(content)) throw new TypeError("Expected an array of tool content blocks");
+  for (const block of content) {
+    if (!isContentBlock(block, "tool")) throw new TypeError("Invalid tool content block");
+  }
 }
 
 // Emitted declarations erase the type of #run. Keep its payload in the instance type.

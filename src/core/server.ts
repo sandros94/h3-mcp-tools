@@ -183,30 +183,35 @@ function completionMethod({ prompts, templates }: Catalog): Method {
       const template =
         target.type === "ref/resource" ? templates.get(text(target.uri))?.operation : undefined;
       const key = text(object(argument).name);
-      const suggest =
-        prompt && Object.hasOwn(prompt.arguments, key)
-          ? prompt.complete
-          : template?.variables.includes(key)
-            ? template.complete
-            : undefined;
-      if (!suggest) throw new MCPProtocolError("params");
+      const suggest = prompt?.complete ?? template?.complete;
+      const declared = (key: string) =>
+        prompt ? Object.hasOwn(prompt.arguments, key) : template?.variables.includes(key);
+      if (!suggest || !declared(key)) throw new MCPProtocolError("params");
       const name = template?.name ?? text(target.name);
       const prior = context === undefined ? undefined : object(context).arguments;
+      const resolved = prior === undefined ? undefined : strings(prior);
+      if (resolved && !Object.keys(resolved).every(declared)) throw new MCPProtocolError("params");
       const completion = await suggest(
         {
           name,
           signal,
           argument: { name: key, value: text(object(argument).value) },
-          context: prior === undefined ? undefined : { arguments: strings(prior) },
+          context: resolved === undefined ? undefined : { arguments: resolved },
         },
         event,
       );
+      const { values, total, hasMore } = completion;
       if (
-        completion.values.length > 100 ||
-        !completion.values.every((value) => typeof value === "string")
+        !Array.isArray(values) ||
+        values.length > 100 ||
+        [...values].some((value) => typeof value !== "string")
       )
         throw new TypeError("Expected at most 100 string completions");
-      return { resultType: "complete", completion };
+      if (total !== undefined && (!Number.isSafeInteger(total) || total < values.length))
+        throw new TypeError("Expected a completion total covering all returned values");
+      if (hasMore !== undefined && typeof hasMore !== "boolean")
+        throw new TypeError("Expected a boolean hasMore for completions");
+      return { resultType: "complete", completion: { values, total, hasMore } };
     },
   });
 }

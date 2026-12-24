@@ -1,6 +1,7 @@
 import { H3Event, toRequest } from "h3";
 import { checkSchema } from "h3-route-tools/internal";
 
+import { isContentBlock } from "./content.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
 import type { MCPPromptCall, MCPPromptDefinition, MCPPromptMessage } from "./prompt.ts";
 import { isObject, MCPProtocolError } from "./protocol.ts";
@@ -150,16 +151,15 @@ export async function executePrompt(
   );
   const interim = InputRequired.read(messages, invocation.round);
   if (interim) return interim;
-  if (
-    !Array.isArray(messages) ||
-    !messages.every(
-      (message) =>
-        isObject(message) &&
-        (message.role === "user" || message.role === "assistant") &&
-        isObject(message.content),
+  if (!Array.isArray(messages)) throw new TypeError(`Invalid messages from prompt ${name}`);
+  for (const message of messages) {
+    if (
+      !isObject(message) ||
+      (message.role !== "user" && message.role !== "assistant") ||
+      !isContentBlock(message.content, "prompt")
     )
-  )
-    throw new TypeError(`Invalid messages from prompt ${name}`);
+      throw new TypeError(`Invalid message from prompt ${name}`);
+  }
   return { resultType: "complete", description: prompt.description, messages };
 }
 

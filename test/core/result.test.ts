@@ -57,6 +57,37 @@ describe("tool results", () => {
     toolResult({});
   });
 
+  it("rejects non-finite structured numbers instead of silently publishing null", async () => {
+    const server = defineMCP().tool("score", { handler: () => ({ scores: [Infinity] }) });
+    await expect(server.callTool("score", {})).rejects.toThrow(/finite/);
+    expect(() => toolSuccess(NaN)).toThrow(/finite/);
+  });
+
+  it("checks binary content and embedded resources after operation middleware", async () => {
+    const uri = "repo://docs/page";
+    const invalid = [
+      { ...image, data: "!" },
+      { type: "audio", mimeType: "invalid", data: "AA==" },
+      { type: "resource_link", uri: "relative", name: "Page" },
+      { type: "resource", resource: { uri, mimeType: "text/plain", blob: "???=" } },
+    ] as const;
+    for (const block of invalid) {
+      const server = defineMCP()
+        .tool("preview", defineTool({ handler: () => toolResult({ content: [block] }) }))
+        .prompt(
+          "describe",
+          definePrompt({ middleware: [() => [promptMessage("user", block)]], handler: () => [] }),
+        );
+      await expect(server.callTool("preview", {})).rejects.toThrow(TypeError);
+      await expect(server.getPrompt("describe", {})).rejects.toThrow(TypeError);
+    }
+    const server = defineMCP().resource(uri, {
+      name: "Page",
+      handler: () => [{ uri, blob: "no!" }],
+    });
+    await expect(server.readResource(uri)).rejects.toThrow(TypeError);
+  });
+
   it("still checks the final output once, even with custom content", async () => {
     const transform = vi.fn<(value: string) => number>((value) => value.length);
     const validate = { output: z.string().transform(transform).pipe(z.number()) };

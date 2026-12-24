@@ -500,6 +500,42 @@ describe("defineMCP", () => {
     expect(() => root.tool("late", lookup)).toThrow(/frozen/i);
   });
 
+  it("checks prompt blocks and completion context and results before sending them", async () => {
+    const complete = vi.fn<() => { values: string[]; total: number }>(() => ({
+      values: ["42"],
+      total: NaN,
+    }));
+    const server = defineMCP().prompt(
+      "issue",
+      definePrompt({
+        arguments: { id: {} },
+        complete,
+        middleware: [() => [{ role: "user", content: {} }]],
+        handler: () => [],
+      }),
+    );
+    const suggest = (args: object) =>
+      server.request(
+        "/",
+        post("completion/complete", {
+          ref: { type: "ref/prompt", name: "issue" },
+          argument: { name: "id", value: "4" },
+          context: { arguments: args },
+        }),
+      );
+
+    const prompt = await server.request(
+      "/",
+      post("prompts/get", { name: "issue" }, { "mcp-name": "issue" }),
+    );
+    expect(await prompt.json()).toMatchObject({ error: { code: -32603 } });
+    expect(await (await suggest({ missing: "x" })).json()).toMatchObject({
+      error: { code: -32602 },
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(await (await suggest({})).json()).toMatchObject({ error: { code: -32603 } });
+  });
+
   it("uses the same prompt and completion definitions for HTTP and native calls", async () => {
     const prompt = definePrompt({
       arguments: { issue: { required: true } },
