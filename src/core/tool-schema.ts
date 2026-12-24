@@ -123,7 +123,7 @@ function prepareSchema(
   return { schema, document };
 }
 
-function checkDocument(
+export function checkDocument(
   root: JSONSchemaDocument,
   label: string,
   mirrors?: Map<string, Mirror>,

@@ -196,6 +196,25 @@ describe("extension factories", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("checks the schema of a saved form before returning a task", async () => {
+    const title = elicitForm({
+      message: "Title?",
+      properties: { title: { type: "string", minLength: -1 } },
+    });
+    const server = defineMCP().register(
+      tasks({
+        get: () => ({ ...seed, status: "input_required", inputRequests: { title } }),
+        update: () => false,
+        cancel: () => false,
+      }),
+    );
+    const response = await server.request(
+      "/",
+      post("tasks/get", { taskId }, taskId, { ...clientCapabilities, elicitation: {} }),
+    );
+    expect(await response.json()).toMatchObject({ error: { code: -32603 } });
+  });
+
   it("accepts handler outcomes and saved results without exposing private causes", async () => {
     const get = vi.fn<MCPTasksOptions["get"]>();
     const server = defineMCP().register(tasks({ get, update: () => false, cancel: () => false }));

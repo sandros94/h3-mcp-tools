@@ -1,6 +1,7 @@
 import { supportsElicitation } from "./elicitation.ts";
 import type { MCPElicitation } from "./elicitation.ts";
 import { isObject, MCPProtocolError, object } from "./protocol.ts";
+import { checkDocument } from "./tool-schema.ts";
 
 /** An untrusted client answer. Check accepted values against the form you sent. */
 export type MCPInputResponse =
@@ -64,9 +65,14 @@ export class InputRequired {
 export function inputRequired(input: MCPInputRequest): InputRequired {
   if (input.requestState !== undefined && typeof input.requestState !== "string")
     throw new TypeError("Expected string request state");
-  const requests = Object.values(input.inputRequests ?? {});
-  if (!requests.length && input.requestState === undefined)
-    throw new TypeError("Expected input requests or state");
+  assertInputRequests(input.inputRequests ?? {}, input.requestState !== undefined);
+  return new InputRequired(input);
+}
+
+export function assertInputRequests(input: Requests, hasState = false): void {
+  if (!isObject(input)) throw new TypeError("Expected an object of input requests");
+  const requests = Object.values(input);
+  if (!requests.length && !hasState) throw new TypeError("Expected input requests or state");
   for (const { method, params } of requests) {
     if (method !== "elicitation/create" || typeof params.message !== "string")
       throw new TypeError("Expected an elicitation request");
@@ -76,10 +82,12 @@ export function inputRequired(input: MCPInputRequest): InputRequired {
       (params.mode !== undefined && params.mode !== "form") ||
       params.requestedSchema.type !== "object" ||
       !isObject(params.requestedSchema.properties)
-    )
+    ) {
       throw new TypeError("Expected an elicitation form");
+    } else {
+      checkDocument(params.requestedSchema, "elicitation schema");
+    }
   }
-  return new InputRequired(input);
 }
 
 /** Read only the retry fields. Never reuse input from a prior invocation. */

@@ -8,7 +8,7 @@ import type { MCPPlugin } from "../mcp.ts";
 import { MCPRequestError } from "../protocol.ts";
 import { extensionResult, toToolResult } from "../result.ts";
 import type { MCPExtensionResult, MCPToolResult, ToolOutcome } from "../result.ts";
-import { readInputResponses } from "../round.ts";
+import { assertInputRequests, readInputResponses } from "../round.ts";
 import type { MCPInputResponse } from "../round.ts";
 
 const id = "io.modelcontextprotocol/tasks";
@@ -102,6 +102,7 @@ export const tasks: (options: MCPTasksOptions) => MCPPlugin = /* @__PURE__ */ de
                     },
                   };
                 case "input_required":
+                  assertInputRequests(details.inputRequests);
                   return { ...base, inputRequests: details.inputRequests };
                 default:
                   return base;

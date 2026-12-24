@@ -124,6 +124,17 @@ describe("elicitation", () => {
 });
 
 describe("inputRequired", () => {
+  it("checks elicitation schemas against the supported JSON Schema dialect", () => {
+    const issue = elicitForm({
+      message: "Which issue?",
+      properties: { id: { type: "string", minLength: -1 } },
+    });
+    expect(() => inputRequired({ inputRequests: { issue } })).toThrow(/Invalid elicitation/);
+    const requestedSchema = { ...question.params.requestedSchema, $schema: "https://example.org" };
+    const other = { ...question, params: { ...question.params, requestedSchema } };
+    expect(() => inputRequired({ inputRequests: { other } })).toThrow(/Unsupported dialect/);
+  });
+
   it("checks elicitation modes, skips output validation for intermediate results and starts a fresh call on retry", async () => {
     const output = vi.fn<(text: string) => number>((text) => Number(text));
     const mcp = defineMCP({
