@@ -40,6 +40,45 @@ const params = { name: "lookup", arguments: { id: "007" } };
 const mirrors = { "mcp-name": "lookup", "mcp-param-issue": "007" };
 
 describe("defineMCP", () => {
+  it("infers inline calls from the tool input and prompt descriptors", async () => {
+    const validate = { input: z.object({ id: z.string().transform(Number) }) };
+    const descriptors = { id: { required: true } } as const;
+    const server = defineMCP()
+      .tool("lookup", {
+        validate,
+        middleware: [
+          (call, _event, next) => {
+            expectTypeOf(call.arguments.id).toBeNumber();
+            return next();
+          },
+        ],
+        handler: (call) => call.arguments.id,
+      })
+      .prompt("summary", {
+        arguments: descriptors,
+        handler(call) {
+          expectTypeOf(call.arguments.id).toBeString();
+          return [{ role: "user", content: { type: "text", text: call.arguments.id } }];
+        },
+      });
+    const result = await server.callTool("lookup", { id: "42" });
+    expect.assert(result.resultType === "complete");
+    expectTypeOf(result.structuredContent).toEqualTypeOf<number | undefined>();
+    expect(result.structuredContent).toBe(42);
+    expect(await server.getPrompt("summary", { id: "42" })).toMatchObject({
+      messages: [{ content: { text: "42" } }],
+    });
+
+    const wrong = (call: { arguments: { id: string } }) => call.arguments.id.toUpperCase();
+    // @ts-expect-error The schema transforms the string before calling the handler.
+    defineMCP().tool("broken", { validate, handler: wrong });
+    // @ts-expect-error Middleware gets the transformed arguments too.
+    defineMCP().tool("broken", { validate, handler: () => "", middleware: [wrong] });
+    const numeric = (_call: { arguments: { id: number } }) => [];
+    // @ts-expect-error Prompt arguments are strings.
+    defineMCP().prompt("broken", { arguments: descriptors, handler: numeric });
+  });
+
   it("keeps explicit keys ahead of file names for tools and prompts", async () => {
     const lookup = defineTool({ name: "file.tool", handler: (call) => call.name });
     const summary = definePrompt({

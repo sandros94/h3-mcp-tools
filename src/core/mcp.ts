@@ -7,7 +7,7 @@ import { Extensions } from "./extensions.ts";
 import type { MCPExtension, MCPProtocolMiddleware, MCPProtocolResult } from "./extensions.ts";
 import { nativeCall } from "./operations.ts";
 import type { MCPCallOptions, MCPOperationMiddleware } from "./operations.ts";
-import type { MCPPromptMessage } from "./prompt.ts";
+import type { MCPPromptArgument, MCPPromptDefinition, MCPPromptMessage } from "./prompt.ts";
 import type { ResourceKeys } from "./resource-pattern.ts";
 import type {
   MCPResourceDefinition,
@@ -25,7 +25,7 @@ import type { InputRequired, MCPInputRequired } from "./round.ts";
 import type { SchemaInput, SchemaOutput } from "./schema.ts";
 import { createServerEndpoint } from "./server.ts";
 import type { MCPServerOptions } from "./server.ts";
-import type { MCPToolError } from "./tool.ts";
+import type { MCPToolDefinition, MCPToolError, MCPToolValidate } from "./tool.ts";
 
 type Tools = Record<string, ToolRegistration>;
 type Prompts = Record<string, PromptRegistration>;
@@ -88,8 +88,10 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
       listResourceTemplates,
       entries: [],
     };
-    for (const [name, definition] of Object.entries(tools ?? {})) this.tool(name, definition);
-    for (const [name, definition] of Object.entries(prompts ?? {})) this.prompt(name, definition);
+    for (const [name, definition] of Object.entries(tools ?? {}))
+      this.#add({ kind: "tool", name, definition });
+    for (const [name, definition] of Object.entries(prompts ?? {}))
+      this.#add({ kind: "prompt", name, definition });
     for (const [uri, definition] of Object.entries(resources ?? {})) this.resource(uri, definition);
     for (const [path, definition] of Object.entries(resourceTemplates ?? {}))
       this.resourceTemplate(path, definition);
@@ -121,20 +123,22 @@ export class MCP<T extends Tools = {}, P extends Prompts = {}, const B extends s
   }
 
   /** Register a tool and retain its name and schemas on the returned instance. */
-  tool<K extends string, D extends ToolRegistration>(
-    name: K,
-    definition: D,
-  ): MCP<Add<T, Record<K, D>>, P, B> {
+  tool<
+    K extends string,
+    D extends ToolRegistration,
+    V extends MCPToolValidate | undefined = undefined,
+  >(name: K, definition: MCPToolDefinition<V> & D): MCP<Add<T, Record<K, D>>, P, B> {
     this.#add({ kind: "tool", name, definition });
     // SAFETY: #add registered this exact tool and key on the same host.
     return this as unknown as MCP<Add<T, Record<K, D>>, P, B>;
   }
 
-  /** Register a reusable prompt by name. */
-  prompt<K extends string, D extends PromptRegistration>(
-    name: K,
-    definition: D,
-  ): MCP<T, Add<P, Record<K, D>>, B> {
+  /** Register a prompt by name and infer its arguments from their descriptors. */
+  prompt<
+    K extends string,
+    D extends PromptRegistration,
+    const A extends Readonly<Record<string, MCPPromptArgument>> | undefined = undefined,
+  >(name: K, definition: MCPPromptDefinition<A> & D): MCP<T, Add<P, Record<K, D>>, B> {
     this.#add({ kind: "prompt", name, definition });
     // SAFETY: #add registered this exact prompt and key on the same host.
     return this as unknown as MCP<T, Add<P, Record<K, D>>, B>;
