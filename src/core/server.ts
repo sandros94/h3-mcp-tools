@@ -65,9 +65,9 @@ export function createServerEndpoint(
 
   function list(key: string, select: (event: H3Event) => Promise<unknown[]>): Method {
     return rpc.method({
-      async handler({ params }, event) {
+      async handler({ method, params }, event) {
         const entries = await select(event);
-        const { items, nextCursor } = page(key, entries, object(params).cursor, pageSize);
+        const { items, nextCursor } = page(method, entries, object(params).cursor, pageSize);
         return { ...complete, ...cache, [key]: items, nextCursor };
       },
     });

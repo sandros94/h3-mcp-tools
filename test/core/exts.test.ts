@@ -109,6 +109,16 @@ describe("extension factories", () => {
     );
   });
 
+  it("checks the UTF-8 size of the whole skill, including frontmatter", () => {
+    const description = "Guide";
+    const header = '---\nname: "review"\ndescription: "Guide"\n---\n';
+    const body = "a".repeat(16 * 1024 * 1024 - header.length - 1);
+    const register = (last: string) =>
+      defineMCP().register(skills({ review: { description, body: body + last } }));
+    expect(() => register("a")).not.toThrow();
+    expect(() => register("é")).toThrow(/16 MiB/);
+  });
+
   it("refuses to publish a digest for a resource already owned by another handler", () => {
     const host = defineMCP().resource("skill://review/SKILL.md", {
       name: "other",
@@ -196,6 +206,72 @@ describe("extension factories", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("does not create or poll tasks for an unknown revision", async () => {
+    const create = vi.fn<() => typeof seed>(() => seed);
+    const get = vi.fn<() => typeof seed>(() => seed);
+    const server = defineMCP()
+      .register(tasks({ get, update: () => false, cancel: () => false }))
+      .tool("build", defineTool({ handler: () => task(create) }));
+    const capabilities = {
+      extensions: { "io.modelcontextprotocol/tasks": { revision: "unknown" } },
+    };
+    const call = server.callTool("build", {}, { clientCapabilities: capabilities });
+    await expect(call).rejects.toMatchObject({ code: -32021 });
+    const response = await server.request("/", post("tasks/get", { taskId }, taskId, capabilities));
+    expect(await response.json()).toMatchObject({ error: { code: -32021 } });
+    expect(create).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("checks outstanding elicitation modes on each poll without consuming the request", async () => {
+    const inputRequests = {
+      confirm: elicitForm({ message: "Deploy?", properties: { yes: { type: "boolean" } } }),
+    };
+    const server = defineMCP().register(
+      tasks({
+        get: () => ({ ...seed, status: "input_required", inputRequests }),
+        update: () => false,
+        cancel: () => false,
+      }),
+    );
+    const poll = (elicitation?: object) =>
+      server.request(
+        "/",
+        post("tasks/get", { taskId }, taskId, { ...clientCapabilities, elicitation }),
+      );
+
+    for (const modes of [undefined, { url: {} }]) {
+      const denied = await poll(modes);
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toMatchObject({
+        error: { code: -32021, data: { requiredCapabilities: { elicitation: { form: {} } } } },
+      });
+    }
+    expect(await (await poll({})).json()).toMatchObject({ result: { inputRequests } });
+  });
+
+  it("rejects malformed task timestamps and unassigned task error codes", async () => {
+    const get = vi.fn<MCPTasksOptions["get"]>();
+    const server = defineMCP().register(tasks({ get, update: () => false, cancel: () => false }));
+    const poll = async () =>
+      (await server.request("/", post("tasks/get", { taskId }, taskId, clientCapabilities))).json();
+
+    get.mockReturnValueOnce({ ...seed, createdAt: "2026-12-01T11:00:00+01:00" });
+    expect(await poll()).toMatchObject({ result: { taskId } });
+    for (const createdAt of ["December 1, 2026", "2026-02-29T12:00:00Z"]) {
+      get.mockReturnValueOnce({ ...seed, createdAt });
+      expect(await poll()).toMatchObject({ error: { code: -32603 } });
+    }
+    get.mockReturnValueOnce({ ...seed, status: "input_required", inputRequests: {} });
+    expect(await poll()).toMatchObject({ error: { code: -32603 } });
+    get.mockReturnValueOnce({
+      ...seed,
+      status: "failed",
+      error: { code: -32023, message: "Unassigned" },
+    });
+    expect(await poll()).toMatchObject({ error: { code: -32603 } });
+  });
+
   it("checks the schema of a saved form before returning a task", async () => {
     const title = elicitForm({
       message: "Title?",
@@ -221,7 +297,7 @@ describe("extension factories", () => {
     const poll = async () => {
       const response = await server.request(
         "/",
-        post("tasks/get", { taskId }, taskId, clientCapabilities),
+        post("tasks/get", { taskId }, taskId, { ...clientCapabilities, elicitation: {} }),
       );
       return response.json();
     };
@@ -274,7 +350,12 @@ describe("extension factories", () => {
     const get = vi.fn<MCPTasksOptions["get"]>();
     const server = defineMCP().register(tasks({ get, update: () => false, cancel: () => false }));
     const poll = async () =>
-      (await server.request("/", post("tasks/get", { taskId }, taskId, clientCapabilities))).json();
+      (
+        await server.request(
+          "/",
+          post("tasks/get", { taskId }, taskId, { ...clientCapabilities, elicitation: {} }),
+        )
+      ).json();
     const result = {
       resultType: "complete",
       isError: true,

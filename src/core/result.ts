@@ -1,5 +1,5 @@
 import { isContentBlock } from "./content.ts";
-import { checkedResult, requireClientExtension } from "./extensions.ts";
+import { checkedResult, requireClientExtension, tasksId } from "./extensions.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
 import type { ContentBlock } from "./prompt.ts";
 import type { InputRequired } from "./round.ts";
@@ -156,6 +156,8 @@ export class MCPExtensionResult<T extends MCPProtocolResult> {
       throw new TypeError(`MCP extension ${value.id} is not registered`);
     requireClientExtension(capabilities, value.id);
     const result = checkedResult(await value.#run());
+    if (result.resultType === "task" && value.id !== tasksId)
+      throw new TypeError("The task result type is reserved for the Tasks extension");
     if (result.resultType === "complete" || result.resultType === "input_required")
       throw new TypeError(`Expected a distinct resultType for ${value.id}`);
     return result;

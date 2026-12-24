@@ -1,17 +1,16 @@
 import type { H3Event } from "h3";
 
 import type { MCPElicitation } from "../elicitation.ts";
-import { requireClientExtension } from "../extensions.ts";
+import { requireClientExtension, tasksId as id } from "../extensions.ts";
 import type { MCPExtensionCall } from "../extensions.ts";
 import { defineMCPPlugin } from "../mcp.ts";
 import type { MCPPlugin } from "../mcp.ts";
-import { MCPRequestError } from "../protocol.ts";
+import { assertErrorCode, MCPRequestError } from "../protocol.ts";
 import { extensionResult, toToolResult } from "../result.ts";
 import type { MCPExtensionResult, MCPToolResult, ToolOutcome } from "../result.ts";
-import { assertInputRequests, readInputResponses } from "../round.ts";
+import { assertElicitationModes, assertInputRequests, readInputResponses } from "../round.ts";
 import type { MCPInputResponse } from "../round.ts";
 
-const id = "io.modelcontextprotocol/tasks";
 type Awaitable<T> = T | Promise<T>;
 
 /** The publicly visible metadata of a durably created task. Times are ISO 8601 strings. */
@@ -93,6 +92,7 @@ export const tasks: (options: MCPTasksOptions) => MCPPlugin = /* @__PURE__ */ de
                 case "completed":
                   return { ...base, result: toToolResult(details.result) };
                 case "failed":
+                  assertErrorCode(details.error.code, details.error.data);
                   return {
                     ...base,
                     error: {
@@ -103,6 +103,7 @@ export const tasks: (options: MCPTasksOptions) => MCPPlugin = /* @__PURE__ */ de
                   };
                 case "input_required":
                   assertInputRequests(details.inputRequests);
+                  assertElicitationModes(details.inputRequests, call.clientCapabilities);
                   return { ...base, inputRequests: details.inputRequests };
                 default:
                   return base;
@@ -163,11 +164,24 @@ function metadata({
     typeof taskId !== "string" ||
     !taskId ||
     !["working", "input_required", "completed", "failed", "cancelled"].includes(status) ||
-    !Number.isFinite(Date.parse(createdAt)) ||
-    !Number.isFinite(Date.parse(lastUpdatedAt)) ||
+    !isTimestamp(createdAt) ||
+    !isTimestamp(lastUpdatedAt) ||
     (ttlMs !== null && (!Number.isInteger(ttlMs) || ttlMs < 0)) ||
     (pollIntervalMs !== undefined && (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 0))
   )
     throw new TypeError("Invalid task metadata");
   return { taskId, status, statusMessage, createdAt, lastUpdatedAt, ttlMs, pollIntervalMs };
+}
+
+function isTimestamp(value: string): boolean {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  )
+    return false;
+
+  // Date.parse rolls dates such as February 30 into the next month.
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day);
 }

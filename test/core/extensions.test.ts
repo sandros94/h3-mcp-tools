@@ -2,7 +2,13 @@ import { H3 } from "h3";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { defineMCP, defineMCPPlugin, defineTool, MCPRequestError } from "../../src/core/index.ts";
+import {
+  defineMCP,
+  defineMCPPlugin,
+  defineTool,
+  extensionResult,
+  MCPRequestError,
+} from "../../src/core/index.ts";
 
 const version = "2026-07-28";
 const id = "com.example/builds";
@@ -240,6 +246,45 @@ describe("protocol plugins", () => {
     await stopped.promise;
   });
 
+  it("rejects results whose discriminator disappears during serialization", async () => {
+    class Hidden {
+      get resultType() {
+        return "complete";
+      }
+    }
+    for (const result of [new Hidden(), { resultType: "complete", toJSON: () => null }]) {
+      const server = defineMCP().extension(id, {
+        methods: { "builds/get": { handler: () => result } },
+      });
+      const response = await server.request("/", post("builds/get"));
+      expect(await response.json()).toMatchObject({ error: { code: -32603 } });
+    }
+  });
+
+  it("keeps extension cursors separate from similarly named list fields", async () => {
+    const tool = defineTool({ handler: () => "done" });
+    const server = defineMCP({ pageSize: 1, tools: { first: tool, second: tool } }).extension(id, {
+      methods: { tools: { handler: ({ page }) => ({ resultType: "complete", ...page([1, 2]) }) } },
+    });
+    const { result } = await (await server.request("/", post("tools"))).json();
+    const response = await server.request("/", post("tools/list", { cursor: result.nextCursor }));
+    expect(await response.json()).toMatchObject({ error: { code: -32602 } });
+  });
+
+  it("reserves task outcomes for the Tasks extension", async () => {
+    const server = defineMCP()
+      .extension(id, {})
+      .tool(
+        "build",
+        defineTool({
+          handler: () => extensionResult(id, () => ({ resultType: "task" })),
+        }),
+      );
+    await expect(
+      server.callTool("build", {}, { clientCapabilities: { extensions: { [id]: {} } } }),
+    ).rejects.toThrow(/task/);
+  });
+
   it("enforces the assigned MCP codes, HTTP status and error data", async () => {
     const server = defineMCP().extension(id, {
       methods: {
@@ -272,7 +317,16 @@ describe("protocol plugins", () => {
 
   it("refuses ambiguous protocol ownership, including a mounted child's global hooks", () => {
     const method = { handler: () => ({ resultType: "complete" }) };
-    for (const key of ["server/discover", "tools/call", "rpc.reserved"]) {
+    for (const key of [
+      "server/discover",
+      "tools/call",
+      "rpc.reserved",
+      "tasks/get",
+      "tasks/other",
+      "skills/list",
+      "skills/other",
+      "resources/directory/read",
+    ]) {
       expect(() =>
         defineMCP()
           .extension(id, { methods: { [key]: method } })

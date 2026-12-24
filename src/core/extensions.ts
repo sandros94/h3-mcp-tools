@@ -50,6 +50,9 @@ export interface MCPExtension {
   readonly methods?: Readonly<Record<string, MCPExtensionMethod>>;
 }
 
+export const tasksId = "io.modelcontextprotocol/tasks";
+export const skillsId = "io.modelcontextprotocol/skills";
+
 const coreMethods = new Set([
   "server/discover",
   "tools/list",
@@ -84,6 +87,8 @@ export class Extensions {
       if (
         !/^[\x21-\x7e]+$/.test(name) ||
         name.startsWith("rpc.") ||
+        (id !== tasksId && name.startsWith("tasks/")) ||
+        (id !== skillsId && (name.startsWith("skills/") || name === "resources/directory/read")) ||
         coreMethods.has(name) ||
         this.methods.has(name)
       )
@@ -136,7 +141,9 @@ export function requireClientExtension(
 ): Readonly<Record<string, unknown>> {
   const extensions = capabilities?.extensions;
   const offered = isObject(extensions) ? extensions[id] : undefined;
-  if (!isObject(offered)) throw new MCPProtocolError("capability", { extensions: { [id]: {} } });
+  // Tasks supports only the initial revision. Third-party extensions interpret their own settings.
+  if (!isObject(offered) || (id === tasksId && offered.revision !== undefined))
+    throw new MCPProtocolError("capability", { extensions: { [id]: {} } });
   return offered;
 }
 
@@ -179,6 +186,8 @@ function request({ method, id, params, protocol, signal }: Call): MCPProtocolCal
 export function checkedResult(result: unknown): MCPProtocolResult {
   if (
     !isObject(result) ||
+    !Object.prototype.propertyIsEnumerable.call(result, "resultType") ||
+    typeof result.toJSON === "function" ||
     typeof result.resultType !== "string" ||
     !result.resultType ||
     (result._meta !== undefined && !isObject(result._meta))

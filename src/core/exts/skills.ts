@@ -1,3 +1,4 @@
+import { skillsId } from "../extensions.ts";
 import { defineMCPPlugin } from "../mcp.ts";
 import type { MCPPlugin } from "../mcp.ts";
 import { MCPRequestError } from "../protocol.ts";
@@ -19,7 +20,7 @@ export const skills: (definitions: Readonly<Record<string, MCPSkill>>) => MCPPlu
     if (!entries.size) throw new TypeError("Register at least one skill");
     const mimeType = "text/markdown";
     const complete = { resultType: "complete", ttlMs: 0, cacheScope: "private" };
-    return host.extension("io.modelcontextprotocol/skills", {
+    return host.extension(skillsId, {
       resources: Object.fromEntries(
         [...entries.values()].map(({ uri, frontmatter, text }) => [
           uri,
@@ -56,6 +57,13 @@ function prepare(name: string, { description, body }: MCPSkill) {
   const uri = `skill://${name}/SKILL.md`;
   const frontmatter = { name, description };
   const text = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n${body}`;
+  const limit = 16 * 1024 * 1024;
+  // Each UTF-16 code unit needs at most three UTF-8 bytes. Keep small manifests lazy.
+  if (
+    text.length > limit ||
+    (text.length * 3 > limit && new TextEncoder().encode(text).length > limit)
+  )
+    throw new TypeError(`Skill ${name} exceeds 16 MiB including frontmatter`);
   let resource: ReturnType<typeof manifest> | undefined;
   return {
     uri,

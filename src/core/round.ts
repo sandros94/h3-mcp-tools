@@ -41,21 +41,26 @@ export class InputRequired {
   static read(value: unknown, round: MCPRound): MCPInputRequired | undefined {
     if (!InputRequired.isInputRequired(value)) return;
     const { inputRequests, requestState } = value.#input;
-    const modes = new Set<"form" | "url">();
-    for (const request of Object.values(inputRequests ?? {}))
-      modes.add(request.params.mode ?? "form");
-    for (const mode of modes) {
-      if (!supportsElicitation(round.clientCapabilities, mode))
-        throw new MCPProtocolError("capability", {
-          elicitation: Object.fromEntries([...modes].map((key) => [key, {}])),
-        });
-    }
+    if (inputRequests) assertElicitationModes(inputRequests, round.clientCapabilities);
     return {
       resultType: "input_required",
       ...(requestState === undefined
         ? { inputRequests: inputRequests! }
         : { requestState, ...(inputRequests && { inputRequests }) }),
     };
+  }
+}
+
+export function assertElicitationModes(
+  requests: Requests,
+  capabilities: MCPRound["clientCapabilities"],
+): void {
+  const modes = new Set(Object.values(requests).map(({ params }) => params.mode ?? "form"));
+  for (const mode of modes) {
+    if (!supportsElicitation(capabilities, mode))
+      throw new MCPProtocolError("capability", {
+        elicitation: Object.fromEntries([...modes].map((key) => [key, {}])),
+      });
   }
 }
 
