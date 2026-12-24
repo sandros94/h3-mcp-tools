@@ -19,6 +19,7 @@ import {
   validURI,
 } from "./resource-pattern.ts";
 import type { ResourcePattern } from "./resource-pattern.ts";
+import { resourceNotFound } from "./resource.ts";
 import type {
   MCPResourceCall,
   MCPResourceDefinition,
@@ -156,6 +157,7 @@ export class Catalog {
       { ...round, name: target.name, uri, params, signal },
       event,
     );
+    if (contents === resourceNotFound()) throw new MCPProtocolError("resource", uri);
     const interim = InputRequired.read(contents, round);
     if (interim) return interim;
     if (

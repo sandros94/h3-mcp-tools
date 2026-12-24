@@ -53,7 +53,25 @@ export interface MCPResourceDefinition<Key extends string = string> extends Pick
   ) => ResourceReturn | Promise<ResourceReturn>;
 }
 
-type ResourceReturn = readonly MCPResourceContent[] | InputRequired;
+const missing = Symbol("missing resource");
+
+/** A missing resource reported by {@link resourceNotFound}. */
+export interface MCPResourceNotFound {
+  readonly [missing]: true;
+}
+
+const notFound: MCPResourceNotFound = Object.freeze({ [missing]: true as const });
+type ResourceReturn = readonly MCPResourceContent[] | InputRequired | MCPResourceNotFound;
+
+/** Report that the requested URI does not exist. Returning an empty array is still a success.
+ * @example
+ * if (!file) return resourceNotFound();
+ */
+function resourceNotFound(): MCPResourceNotFound {
+  return notFound;
+}
+
+export { resourceNotFound };
 
 /** Reusable resource template with optional argument suggestions. */
 export interface MCPResourceTemplateDefinition<

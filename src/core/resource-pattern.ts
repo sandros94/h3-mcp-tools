@@ -43,7 +43,10 @@ export function validURI(value: string): boolean {
 }
 
 function invalidCharacters(value: string): boolean {
-  return /[^\x21-\x7e]|["<>\\^`{|}]/.test(value);
+  // fast-uri escapes these when parsing. We publish and match the original spelling.
+  if (/[^\x21-\x7e]|["<>\\^`{|}]/.test(value) || value.indexOf("#") !== value.lastIndexOf("#"))
+    return true;
+  return /[[\]]/.test(value.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*/i, ""));
 }
 
 // Keep the delimiters. A query value, a path segment and a fragment aren't interchangeable.
@@ -80,12 +83,7 @@ function resolveTemplate(value: string, base?: string): string {
   // Split at literal URI delimiters before parsing path aliases. Keep `file:/` and `file:///` distinct.
   const [, scheme = "", authority = "", path = "", extra = ""] =
     /^([a-z][a-z\d+.-]*:)?(\/\/[^/?#]*)?([^?#]*)(.*)$/is.exec(value)!;
-  if (
-    /[{}]/.test(authority) ||
-    /[[\]]/.test(path + extra) ||
-    extra === "?" ||
-    extra.indexOf("#") !== extra.lastIndexOf("#")
-  )
+  if (/[{}]/.test(authority) || extra === "?")
     throw new TypeError(`Invalid resource URI template: ${value}`);
 
   const segments = path.split("/");
@@ -177,15 +175,19 @@ function compare(left: ResourcePattern, right: ResourcePattern) {
   if (left.parts.length !== right.parts.length) return "disjoint";
   let subset = true;
   let superset = true;
+  const leftLiterals = new Map<string, string>();
+  const rightLiterals = new Map<string, string>();
 
   for (const [index, a] of left.parts.entries()) {
     const b = right.parts[index]!;
     if (a === b) continue;
     if (typeof a === "string") {
-      if (typeof b === "string" || capture(b, a) === undefined) return "disjoint";
+      if (typeof b === "string" || !matchesLiteral(b, a, rightLiterals)) return "disjoint";
+      if (b.sameAs !== undefined && typeof left.parts[b.sameAs] !== "string") subset = false;
       superset = false;
     } else if (typeof b === "string") {
-      if (capture(a, b) === undefined) return "disjoint";
+      if (!matchesLiteral(a, b, leftLiterals)) return "disjoint";
+      if (a.sameAs !== undefined && typeof right.parts[a.sameAs] !== "string") superset = false;
       subset = false;
     } else {
       const starts = a.prefix.startsWith(b.prefix);
@@ -203,4 +205,12 @@ function compare(left: ResourcePattern, right: ResourcePattern) {
   if (subset && superset) return "equal";
   if (subset) return "subset";
   return superset ? "superset" : "partial";
+}
+
+function matchesLiteral(part: Capture, literal: string, values: Map<string, string>): boolean {
+  const value = capture(part, literal);
+  if (value === undefined) return false;
+  if (values.has(part.key)) return values.get(part.key) === value;
+  values.set(part.key, value);
+  return true;
 }

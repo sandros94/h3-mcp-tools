@@ -1,6 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { defineMCP, defineResource, defineResourceTemplate } from "../../src/core/index.ts";
+import {
+  defineMCP,
+  defineResource,
+  defineResourceTemplate,
+  resourceNotFound,
+} from "../../src/core/index.ts";
+import { MCPProtocolError } from "../../src/core/protocol.ts";
 
 const guide = defineResource({ name: "Guide", handler: ({ uri }) => [{ uri, text: "guide" }] });
 const issue = defineResourceTemplate({
@@ -70,6 +76,9 @@ describe("defineResource", () => {
       "https:///issues/42",
       "repo://host/a b",
       "repo://host/%GG",
+      "repo://host/a[b]",
+      "repo://host/?q=[]",
+      "repo://host/a#b#c",
     ])
       expect(() => defineMCP().resource(uri, guide).freeze()).toThrow(/Invalid resource URI/);
   });
@@ -91,6 +100,41 @@ describe("defineResource", () => {
 });
 
 describe("defineResourceTemplate", () => {
+  it("reports missing members like unmatched URIs and preserves empty successes", async () => {
+    const file = defineResourceTemplate({
+      name: "File",
+      async handler({ params, uri }) {
+        if (params.name === "blank") return [{ uri, text: "" }];
+        if (params.name === "empty") return [];
+        return resourceNotFound();
+      },
+    });
+    const deleted = defineResource({ name: "Deleted", handler: async () => resourceNotFound() });
+    const server = defineMCP()
+      .resourceTemplate("repo://docs/files/:name", file)
+      .resource("repo://docs/deleted", deleted);
+    for (const uri of [
+      "repo://docs/unknown",
+      "repo://docs/files/missing%20file",
+      "repo://docs/deleted",
+    ]) {
+      const error = { code: -32602, message: "Unknown resource", data: { uri } };
+      const read = server.readResource(uri);
+      await expect(read).rejects.toBeInstanceOf(MCPProtocolError);
+      await expect(read).rejects.toMatchObject(error);
+      const response = await server.request("/", post("resources/read", { uri }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ error });
+    }
+    const blank = "repo://docs/files/blank";
+    await expect(server.readResource(blank)).resolves.toMatchObject({
+      contents: [{ uri: blank, text: "" }],
+    });
+    await expect(server.readResource("repo://docs/files/empty")).resolves.toMatchObject({
+      contents: [],
+    });
+  });
+
   it("uses the same variables for discovery, completion, middleware and reads", async () => {
     const root = defineMCP({ resourceBaseURI: "repo://host/:scope/" }).resourceTemplate(
       "orgs/:org/files/{name}.json?rev={rev}",
@@ -186,6 +230,26 @@ describe("defineResourceTemplate", () => {
     ] as const) {
       expect(await root.readResource(uri)).toMatchObject({ contents: [{ uri, text }] });
     }
+  });
+
+  it("accounts for repeated variables when a literal constrains only one occurrence", () => {
+    const same = "repo://host/pairs/{id}/{id}";
+    const crossing = "repo://host/pairs/{other}/latest";
+    for (const [a, b] of [
+      [same, crossing],
+      [crossing, same],
+    ] as const) {
+      expect(() =>
+        defineMCP().resourceTemplate(a, issue).resourceTemplate(b, issue).freeze(),
+      ).toThrow(/Ambiguous/);
+    }
+    expect(() =>
+      defineMCP()
+        .resourceTemplate(`${same}/{rev}`, issue)
+        .resourceTemplate("repo://host/pairs/a/b/{id}", issue)
+        .freeze(),
+    ).not.toThrow();
+    expect(() => defineMCP().resource("repo://[::1]/a%5Bb%5D", guide).freeze()).not.toThrow();
   });
 
   it("rejects crossing patterns and lossy spellings before publishing any descriptors", () => {

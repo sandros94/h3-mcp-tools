@@ -60,11 +60,12 @@ export type {
   MCPPromptMessage,
 } from "./prompt.ts";
 
-export { defineResource, defineResourceTemplate } from "./resource.ts";
+export { defineResource, defineResourceTemplate, resourceNotFound } from "./resource.ts";
 export type {
   MCPResourceCall,
   MCPResourceContent,
   MCPResourceDefinition,
+  MCPResourceNotFound,
   MCPResourceTemplateDefinition,
   MCPResourceResult,
 } from "./resource.ts";
