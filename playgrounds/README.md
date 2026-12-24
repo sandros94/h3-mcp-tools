@@ -20,7 +20,7 @@ The MCP endpoint accepts clients without an `Origin` header. It rejects supplied
 
 ## Conference
 
-Replace [the program](h3-conference/data/program.json) with the conference title and talks. Give each talk a unique ID and a lowercase track. Talks occupy one-hour slots starting on the hour in venue time.
+Replace [the program](h3-conference/data/program.json) with the conference title and talks. Give each talk a unique ID and a track slug such as `ai-ml`. Use lowercase letters and digits, with single hyphens between words. The slug identifies the track in both searches and resource URIs. Talks occupy one-hour slots starting on the hour in venue time.
 
 [The program server](h3-conference/src/program.ts) exposes `program.search`, the `program.recommend` prompt and resources for browsing tracks. `GET /schedule?track=web` calls the same search tool natively. [The agenda tool](h3-conference/src/agenda.ts) takes talk IDs and returns a chronological itinerary. If talks overlap, it uses `inputRequired()` to ask which talk to keep in each time slot. The client retries with the user's choices. Clients without form support get a list of conflicts so they can revise the selection.
 

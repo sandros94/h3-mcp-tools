@@ -59,5 +59,8 @@ function byTrack(track: string): Talk[] {
 }
 
 function suggestTracks(prefix: string) {
-  return { values: tracks.filter((track) => track.startsWith(prefix.toLowerCase())) };
+  const query = prefix.toLowerCase();
+  const matches = tracks.filter((track) => track.startsWith(query));
+
+  return { values: matches.slice(0, 100), total: matches.length, hasMore: matches.length > 100 };
 }
