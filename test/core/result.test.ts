@@ -16,6 +16,15 @@ import type { MCPContent, MCPToolResult } from "../../src/core/index.ts";
 const image = { type: "image", mimeType: "image/png", data: "AA==" } as const;
 
 describe("tool results", () => {
+  it("requires a MIME type for embedded prompt resources but not tool resources", () => {
+    const resource = { uri: "repo://docs/page", text: "Guide" };
+    const block = { type: "resource", resource } as const;
+    expectTypeOf(block).toExtend<MCPContent>();
+    // @ts-expect-error Embedded prompt resources must specify their MIME type.
+    promptMessage("user", block);
+    promptMessage("user", { type: "resource", resource: { ...resource, mimeType: "text/plain" } });
+  });
+
   it("returns content without inventing structured data and shares blocks with prompts", async () => {
     const content = [text("Preview"), image];
     const preview = toolResult({ content });

@@ -90,8 +90,20 @@ describe("definePrompt", () => {
       { role: "user", content: { type: "image", mimeType: "image/png", data: "AA==" } },
       { role: "assistant", content: { type: "audio", mimeType: "audio/wav", data: "AA==" } },
       { role: "user", content: { type: "resource_link", uri, name: "Issue" } },
-      { role: "user", content: { type: "resource", resource: { uri, text: "Issue details" } } },
-      { role: "user", content: { type: "resource", resource: { uri, blob: "AA==" } } },
+      {
+        role: "user",
+        content: {
+          type: "resource",
+          resource: { uri, mimeType: "text/plain", text: "Issue details" },
+        },
+      },
+      {
+        role: "user",
+        content: {
+          type: "resource",
+          resource: { uri, mimeType: "application/octet-stream", blob: "AA==" },
+        },
+      },
     ] as const satisfies readonly MCPPromptMessage[];
 
     const prompt = definePrompt({ handler: () => transcript });

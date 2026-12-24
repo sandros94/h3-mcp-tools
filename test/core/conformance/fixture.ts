@@ -249,8 +249,8 @@ function blocks(...content: MCPContent[]) {
   return toolResult({ content });
 }
 
-function embedded(uri: string, text: string, mimeType = "text/plain"): MCPContent {
-  return { type: "resource", resource: { uri, mimeType, text } };
+function embedded(uri: string, text: string, mimeType = "text/plain") {
+  return { type: "resource", resource: { uri, mimeType, text } } as const;
 }
 
 function question(

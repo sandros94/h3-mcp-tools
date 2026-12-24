@@ -1,5 +1,6 @@
 import type { H3Event } from "h3";
 
+import type { MCPResourceContent } from "./resource.ts";
 import { text } from "./result.ts";
 import type { InputRequired, MCPRound } from "./round.ts";
 
@@ -35,34 +36,29 @@ export interface MCPPromptCompletion {
 /** A user or assistant message with one MCP content block. */
 export interface MCPPromptMessage {
   readonly role: "user" | "assistant";
-  readonly content: {
-    readonly annotations?: {
-      readonly audience?: readonly MCPPromptMessage["role"][];
-      readonly priority?: number;
-      readonly lastModified?: string;
-    };
-    readonly _meta?: Readonly<Record<string, unknown>>;
-  } & (
-    | { readonly type: "text"; readonly text: string }
-    | { readonly type: "image"; readonly data: string; readonly mimeType: string }
-    | { readonly type: "audio"; readonly data: string; readonly mimeType: string }
-    | (Metadata & {
-        readonly type: "resource_link";
-        readonly name: string;
-        readonly uri: string;
-        readonly mimeType?: string;
-        readonly size?: number;
-      })
-    | {
-        readonly type: "resource";
-        readonly resource: {
-          readonly uri: string;
-          readonly mimeType?: string;
-          readonly _meta?: Readonly<Record<string, unknown>>;
-        } & ({ readonly text: string } | { readonly blob: string });
-      }
-  );
+  readonly content: ContentBlock<MCPResourceContent & { readonly mimeType: string }>;
 }
+
+export type ContentBlock<TResource extends MCPResourceContent = MCPResourceContent> = {
+  readonly annotations?: {
+    readonly audience?: readonly MCPPromptMessage["role"][];
+    readonly priority?: number;
+    readonly lastModified?: string;
+  };
+  readonly _meta?: Readonly<Record<string, unknown>>;
+} & (
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image"; readonly data: string; readonly mimeType: string }
+  | { readonly type: "audio"; readonly data: string; readonly mimeType: string }
+  | (Metadata & {
+      readonly type: "resource_link";
+      readonly name: string;
+      readonly uri: string;
+      readonly mimeType?: string;
+      readonly size?: number;
+    })
+  | { readonly type: "resource"; readonly resource: TResource }
+);
 
 /** Build a prompt message from a string or any MCP content block.
  * @example promptMessage("user", "Summarize this issue.")

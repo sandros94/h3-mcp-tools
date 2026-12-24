@@ -1,11 +1,11 @@
 import { checkedResult, requireClientExtension } from "./extensions.ts";
 import type { MCPProtocolResult } from "./extensions.ts";
-import type { MCPPromptMessage } from "./prompt.ts";
+import type { ContentBlock } from "./prompt.ts";
 import type { InputRequired } from "./round.ts";
 import { MCPToolError } from "./tool.ts";
 
-/** An MCP content block, shared by tools and prompts. */
-export type MCPContent = MCPPromptMessage["content"];
+/** A tool content block. Only embedded prompt resources require a MIME type. */
+export type MCPContent = ContentBlock;
 
 /** Completed operations include server metadata when the server declares it. */
 export interface MCPResult {
