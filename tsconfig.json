@@ -24,7 +24,7 @@
     "test/**/*.ts",
     "playgrounds/*/src/**/*.ts",
     "playgrounds/*/nitro.config.ts",
-    "playgrounds/*/server/**/*.ts",
+    "playgrounds/nitro-*/server/**/*.ts",
     "*.ts"
   ],
   "exclude": [

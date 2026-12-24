@@ -2,16 +2,17 @@
 
 Each app serves stateless MCP `2026-07-28` at `/mcp`. From the workspace root, run `pnpm install --frozen-lockfile` and `pnpm dev:prepare` for development. Run `pnpm build` instead of `pnpm dev:prepare` for deployment.
 
-| Application                                | Development                               | Production                                                                           |
-| ------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------ |
-| [Reading time](h3-reading-time/src/app.ts) | `pnpm -C playgrounds/h3-reading-time dev` | `pnpm -C playgrounds/h3-reading-time start`                                          |
-| [Conference](h3-conference/src/app.ts)     | `pnpm -C playgrounds/h3-conference dev`   | `pnpm -C playgrounds/h3-conference start`                                            |
-| [Editor](h3-editor/src/app.ts)             | `pnpm -C playgrounds/h3-editor dev`       | `pnpm -C playgrounds/h3-editor start`                                                |
-| [Nitro sales](nitro-sales/nitro.config.ts) | `pnpm -C playgrounds/nitro-sales dev`     | `pnpm -C playgrounds/nitro-sales build` then `pnpm -C playgrounds/nitro-sales start` |
+| Application                                         | Development                                | Production                                                                                     |
+| --------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [Reading time](h3-reading-time/src/app.ts)          | `pnpm -C playgrounds/h3-reading-time dev`  | `pnpm -C playgrounds/h3-reading-time start`                                                    |
+| [Conference](h3-conference/src/app.ts)              | `pnpm -C playgrounds/h3-conference dev`    | `pnpm -C playgrounds/h3-conference start`                                                      |
+| [Editor](h3-editor/src/app.ts)                      | `pnpm -C playgrounds/h3-editor dev`        | `pnpm -C playgrounds/h3-editor start`                                                          |
+| [Nitro sales](nitro-sales/nitro.config.ts)          | `pnpm -C playgrounds/nitro-sales dev`      | `pnpm -C playgrounds/nitro-sales build` then `pnpm -C playgrounds/nitro-sales start`           |
+| [Nuxt noticeboard](nuxt-noticeboard/nuxt.config.ts) | `pnpm -C playgrounds/nuxt-noticeboard dev` | `pnpm -C playgrounds/nuxt-noticeboard build` then `pnpm -C playgrounds/nuxt-noticeboard start` |
 
 For the three h3 apps, `dev` watches the app and reads its optional `.env` file. `start` reads the deployment environment. Both use `serve(app)`. Set `HOST` and `PORT` as needed. On Node, the default is port `3000` on all interfaces. Set `HOST=127.0.0.1` for local-only access.
 
-The MCP endpoint accepts clients without an `Origin` header. It rejects supplied origins by default. The editor explicitly allows its configured browser origin. In deployment, serve over HTTPS and restrict accepted hosts. The apps do not trust forwarded headers by default. For the h3 apps behind a TLS-terminating proxy, set `trustProxy` in `serve(app, options)` to the addresses of trusted proxies that overwrite forwarded headers. This lets h3 see the public protocol and host.
+The MCP endpoint accepts clients without an `Origin` header. It rejects supplied origins by default. The editor and noticeboard explicitly allow their configured browser origin. In deployment, serve over HTTPS and restrict accepted hosts. The apps do not trust forwarded headers by default. For the h3 apps behind a TLS-terminating proxy, set `trustProxy` in `serve(app, options)` to the addresses of trusted proxies that overwrite forwarded headers. This lets h3 see the public protocol and host.
 
 ## Reading time
 
@@ -45,6 +46,23 @@ The next `tasks/get` returns `completed`. February leads with 12,700 euro cents 
 Run one Node server. Deploy `.output/` and `data/` together and start `node .output/server/index.mjs` from their parent directory. Mount `.data/` on writable persistent storage. The next scheduled run retries interrupted scans. Reports waiting for input retain their totals across restarts. IDs expire 24 hours after creation.
 
 Anyone who can reach the endpoint can request a report. A task ID grants access to that report, so keep IDs and `Mcp-Name` headers out of logs. Use the sample data on a trusted network. Before connecting private data, authenticate callers and check ownership on every task operation.
+
+## Nuxt noticeboard
+
+A client can propose a notice but can't publish it. The [Submit page](nuxt-noticeboard/app/pages/submit.vue) calls `/mcp` directly. The [review desk](nuxt-noticeboard/app/pages/desk.vue) and public board use typed HTTP routes from `h3-route-tools/nuxt`. Both modules run in the same Nuxt 5 alpha app.
+
+1. Copy [`.env.example`](nuxt-noticeboard/.env.example) to `nuxt-noticeboard/.env`. Set `BOARD_OPERATOR_KEY` to the output of `openssl rand -hex 32`. Set `BOARD_ORIGIN` to the exact origin you open, without a trailing slash. Use `http://localhost:<port>` for development and HTTPS elsewhere.
+2. Start the app and open `/desk`. Sign in with the operator key, name a client and choose **Authorize client**. Copy its key now. The server stores only a digest.
+3. In a separate tab open `/submit`, enter the client key and send a notice. Leave this tab open to watch the task. Closing it stops polling, not the request.
+4. Return to `/desk`. Publish the notice to `/` or decline it. Revoking a key cancels that client's pending requests. Use **Take down** to remove a published notice without changing its completed task.
+
+The [browser client](nuxt-noticeboard/app/lib/reply.ts) reads either JSON or server-sent events from the same POST. It uses `eventsource-parser/stream` to skip notifications and read the matching reply. An immediate tool result needs no polling. A task ID starts a separate polling loop for human review. If you connect an MCP client, let it handle the response stream.
+
+Other clients need [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) and the custom `X-Board-Key` header on each call. Call [`propose`](nuxt-noticeboard/server/mcp/tools/propose.ts) with `{ "title": "Repair café", "message": "Bring your bicycle to the workshop." }`. Poll `tasks/get` at `pollIntervalMs` or use `tasks/cancel` before review. Only the submitting key can access that task. The [Tasks plugin](nuxt-noticeboard/server/mcp/plugins/review.ts) never accepts approval from the client. A decline completes the task with `isError: true`.
+
+Deploy `.output/` to one Node process. Provide both environment variables at runtime, persist `.data/` and keep keys and request bodies out of logs. Restrict hosts and rate-limit requests at the edge. Nitro must see the configured HTTPS origin. For direct TLS, set `NITRO_SSL_CERT` and `NITRO_SSL_KEY` to the PEM contents at runtime. If a proxy forwards plain HTTP to this build, `X-Forwarded-Proto: https` alone won't work. The board rejects the request with HTTP 403.
+
+Operator cookies last 30 minutes at most and become invalid on restart. Client grants and requests survive restarts. Notices and tasks expire 24 hours after submission. The next submission deletes expired rows.
 
 ## Editor
 

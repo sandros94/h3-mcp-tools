@@ -34,7 +34,7 @@
     "build": "obuild",
     "stub": "obuild --stub",
     "dev:prepare": "obuild --stub && pnpm simple-git-hooks && pnpm prepare:nuxt",
-    "prepare:nuxt": "pnpm --filter './test/nuxt/fixtures/*' exec nuxt prepare",
+    "prepare:nuxt": "pnpm --filter './test/nuxt/fixtures/*' --filter './playgrounds/nuxt-*' exec nuxt prepare",
     "lint": "oxlint . && oxfmt --check .",
     "fmt": "oxlint --fix . && oxfmt .",
     "prepack": "pnpm build",
@@ -42,7 +42,7 @@
     "test:conformance": "node test/core/conformance/run.ts",
     "test:coverage": "vitest run --coverage",
     "test:runtimes": "pnpm build && node test/core/runtime/matrix.mjs",
-    "typecheck": "tsc --noEmit && pnpm prepare:nuxt && tsc -b test/nuxt/fixtures/app test/nuxt/fixtures/defaults"
+    "typecheck": "tsc --noEmit && pnpm prepare:nuxt && tsc -b test/nuxt/fixtures/app test/nuxt/fixtures/defaults && pnpm -C playgrounds/nuxt-noticeboard typecheck"
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
