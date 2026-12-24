@@ -105,10 +105,14 @@ async function editor() {
 }
 
 describe("editor OAuth", () => {
+  it("requires HTTPS for the issuer even on loopback", async () => {
+    await expect(createEditor({ EDITOR_ORIGIN: "http://localhost:8000" })).rejects.toThrow(/HTTPS/);
+  });
+
   it("keeps the editor cookie off the client's callback even when the ports differ", async () => {
     await expect(
       createEditor({
-        EDITOR_ORIGIN: "http://127.0.0.1:8000",
+        EDITOR_ORIGIN: "https://127.0.0.1:8000",
         EDITOR_PASSWORD: password,
         SESSION_PASSWORD: randomBytes(32).toString("base64"),
         OAUTH_CLIENT_ID: client,

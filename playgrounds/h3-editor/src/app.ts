@@ -15,17 +15,8 @@ export async function createEditor(env: NodeJS.ProcessEnv): Promise<H3> {
     OAUTH_CLIENT_ID: clientId,
     OAUTH_REDIRECT_URI: redirectURI,
   } = env;
-  if (
-    !issuer ||
-    URL.parse(issuer)?.origin !== issuer ||
-    !(
-      issuer.startsWith("https://") ||
-      /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(issuer)
-    )
-  )
-    throw new Error(
-      "Set EDITOR_ORIGIN to the public HTTPS origin without a trailing slash. HTTP is for loopback only.",
-    );
+  if (!issuer?.startsWith("https://") || URL.parse(issuer)?.origin !== issuer)
+    throw new Error("Set EDITOR_ORIGIN to the public HTTPS origin without a trailing slash.");
   if (!EDITOR_PASSWORD) throw new Error("Set EDITOR_PASSWORD to the editor's login password.");
   if (!SESSION_PASSWORD || SESSION_PASSWORD.length < 32 || SESSION_PASSWORD === EDITOR_PASSWORD)
     throw new Error("Set SESSION_PASSWORD to a separate random secret of at least 32 characters.");
@@ -77,5 +68,8 @@ export async function createEditor(env: NodeJS.ProcessEnv): Promise<H3> {
 
 if (import.meta.main) {
   const app = await createEditor(process.env);
-  serve(app);
+  serve(app, {
+    protocol: "https",
+    tls: { cert: process.env.EDITOR_TLS_CERT, key: process.env.EDITOR_TLS_KEY },
+  });
 }

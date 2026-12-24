@@ -54,7 +54,8 @@ Connect to `/mcp` without signing in. `whoami` returns `guest`. Both [draft tool
 
 Use an MCP client that supports a pre-registered public client ID and authorization code with PKCE (`S256`). For development, copy [`.env.example`](h3-editor/.env.example) to `h3-editor/.env` and set:
 
-- `EDITOR_ORIGIN`: the exact public origin without a trailing slash. For local development use `http://localhost:<port>` with `HOST=127.0.0.1` and the matching `PORT`. Use HTTPS elsewhere.
+- `EDITOR_ORIGIN`: the exact HTTPS origin without a trailing slash. For local development use `https://localhost:<port>` with `HOST=127.0.0.1` and the matching `PORT`. The HTTP loopback exception applies only to the client callback.
+- `EDITOR_TLS_CERT` and `EDITOR_TLS_KEY`: paths to the PEM certificate and private key for that host. Use a certificate your browser and MCP client trust. The entry point serves HTTPS directly. If a proxy terminates TLS instead, call `createEditor(process.env)` from your own entry point and configure `serve()` to trust only that proxy.
 - `OAUTH_CLIENT_ID`: the same public ID you configure in the client. No client secret.
 - `OAUTH_REDIRECT_URI`: the client's HTTPS callback or an HTTP loopback IP callback such as `http://127.0.0.1/callback`. Match the client's path exactly. Only the port may vary for loopback IP callbacks. Use a different hostname from the editor because browsers share cookies across ports.
 - `EDITOR_PASSWORD`: the password for the `editor` account. Enter it in the browser, not the MCP client.
